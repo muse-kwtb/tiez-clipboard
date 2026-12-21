@@ -242,6 +242,7 @@ fn main() -> AppResult<()> {
             app::commands::set_edge_docking,
             app::commands::set_follow_mouse,
             app::commands::get_data_path,
+            app::commands::export_data_zip,
             app::commands::get_ping_id,
             app::commands::scan_installed_apps,
             app::commands::get_system_default_app,
@@ -337,7 +338,9 @@ fn main() -> AppResult<()> {
             app::commands::set_tag_color,
             app::commands::call_ai,
             app::commands::apply_ai_result,
-            app::commands::check_ai_connectivity
+            app::commands::check_ai_connectivity,
+            app::commands::recognize_image_ocr,
+            app::commands::recognize_file_ocr
         ])
         .on_window_event(|window, event| {
             setup::handle_window_event(window, event);
