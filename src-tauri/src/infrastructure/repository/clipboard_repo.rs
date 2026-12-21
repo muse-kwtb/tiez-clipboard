@@ -222,6 +222,7 @@ struct RawHistoryRow {
     sort_at: i64,
     is_pinned: bool,
     is_favorite: bool,
+    is_one_time: bool,
     tags: Vec<String>,
     use_count: i32,
     is_external: bool,
@@ -490,6 +491,7 @@ impl SqliteClipboardRepository {
             timestamp: row.get(5)?,
             is_pinned: row.get::<_, i32>(7)? == 1,
             is_favorite: row.get::<_, i32>(17).unwrap_or(0) == 1,
+            is_one_time: row.get::<_, i32>(18).unwrap_or(0) == 1,
             tags,
             use_count: row.get(9).unwrap_or(0),
             is_external: row.get::<_, i32>(10)? == 1,
@@ -519,6 +521,7 @@ impl SqliteClipboardRepository {
             preview: self.maybe_decrypt_text(&raw.preview_raw)?,
             is_pinned: raw.is_pinned,
             is_favorite: raw.is_favorite,
+            is_one_time: raw.is_one_time,
             tags: raw.tags,
             use_count: raw.use_count,
             is_external: raw.is_external,
@@ -537,7 +540,7 @@ impl SqliteClipboardRepository {
         content_type: Option<&str>,
         sort_mode: ClipboardSortMode,
     ) -> Result<Vec<RawHistoryRow>, String> {
-        let select = "SELECT id, content_type, content, html_content, source_app, sort_at, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, note, created_at, last_used_at, sort_at, is_favorite
+        let select = "SELECT id, content_type, content, html_content, source_app, sort_at, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, note, created_at, last_used_at, sort_at, is_favorite, is_one_time
              FROM clipboard_history";
         let order = sort_mode.order_clause();
 
@@ -805,8 +808,8 @@ impl SqliteClipboardRepository {
         } else {
             // Insert new entry
             conn.execute(
-                "INSERT INTO clipboard_history (content_type, content, html_content, source_app, timestamp, created_at, last_used_at, sort_at, preview, is_pinned, content_hash, tags, is_external, pinned_order, source_app_path, note, use_count, is_favorite)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                "INSERT INTO clipboard_history (content_type, content, html_content, source_app, timestamp, created_at, last_used_at, sort_at, preview, is_pinned, content_hash, tags, is_external, pinned_order, source_app_path, note, use_count, is_favorite, is_one_time)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                 params![
                     entry.content_type,
                     content,
@@ -825,7 +828,8 @@ impl SqliteClipboardRepository {
                     entry.source_app_path.as_deref(),
                     entry.note,
                     entry.use_count,
-                    if entry.is_favorite { 1 } else { 0 }
+                    if entry.is_favorite { 1 } else { 0 },
+                    if entry.is_one_time { 1 } else { 0 }
                 ],
             ).map_err(|e| e.to_string())?;
 
@@ -1192,6 +1196,21 @@ impl SqliteClipboardRepository {
         self.toggle_favorite_with_conn(&conn, id, is_favorite)
     }
 
+    pub fn toggle_one_time_with_conn(
+        &self,
+        conn: &Connection,
+        id: i64,
+        is_one_time: bool,
+    ) -> Result<(), String> {
+        self.validate_entry_with_conn(conn, id)?;
+        conn.execute(
+            "UPDATE clipboard_history SET is_one_time = ?2 WHERE id = ?1",
+            params![id, if is_one_time { 1 } else { 0 }],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn update_pinned_order_with_conn(
         &self,
         conn: &Connection,
@@ -1217,7 +1236,7 @@ impl SqliteClipboardRepository {
         id: i64,
     ) -> Result<Option<ClipboardEntry>, String> {
         let mut stmt = conn.prepare(
-            "SELECT id, content_type, content, html_content, source_app, sort_at, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, note, created_at, last_used_at, sort_at, is_favorite
+            "SELECT id, content_type, content, html_content, source_app, sort_at, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, note, created_at, last_used_at, sort_at, is_favorite, is_one_time
              FROM clipboard_history 
              WHERE id = ? 
              LIMIT 1",
@@ -1247,6 +1266,7 @@ impl SqliteClipboardRepository {
                 preview,
                 is_pinned: row.get::<_, i32>(7).map_err(|e| e.to_string())? == 1,
                 is_favorite: row.get::<_, i32>(17).unwrap_or(0) == 1,
+                is_one_time: row.get::<_, i32>(18).unwrap_or(0) == 1,
                 tags,
                 use_count: row.get(9).unwrap_or(0),
                 is_external: row.get::<_, i32>(10).unwrap_or(0) == 1,
@@ -1458,7 +1478,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
         {
             // Portable version: Data is NOT encrypted, use conventional SQL LIKE search (fastest)
             let sql = if tag_only {
-                "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite
+                "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite, ch.is_one_time
                  FROM clipboard_history ch
                  WHERE EXISTS (
                     SELECT 1 FROM entry_tags et
@@ -1468,20 +1488,20 @@ impl ClipboardRepository for SqliteClipboardRepository {
                  LIMIT ?2"
             } else if note_only {
                 if term.is_empty() {
-                    "SELECT id, content_type, content, html_content, source_app, sort_at, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, note, created_at, last_used_at, sort_at, is_favorite
+                    "SELECT id, content_type, content, html_content, source_app, sort_at, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, note, created_at, last_used_at, sort_at, is_favorite, is_one_time
                      FROM clipboard_history
                      WHERE TRIM(note) != ''
                      ORDER BY sort_at DESC
                      LIMIT ?1"
                 } else {
-                    "SELECT id, content_type, content, html_content, source_app, sort_at, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, note, created_at, last_used_at, sort_at, is_favorite
+                    "SELECT id, content_type, content, html_content, source_app, sort_at, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, note, created_at, last_used_at, sort_at, is_favorite, is_one_time
                      FROM clipboard_history
                      WHERE note LIKE '%' || ?1 || '%'
                      ORDER BY sort_at DESC
                      LIMIT ?2"
                 }
             } else {
-                "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite
+                "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite, ch.is_one_time
                  FROM clipboard_history ch
                  WHERE (
                     (ch.content_type IN ('text','code','url','rich_text')
@@ -1534,7 +1554,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
             // 1) SQL search for non-sensitive (plaintext) entries
             let sql_non_sensitive = if tag_only {
                 format!(
-                    "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite
+                    "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite, ch.is_one_time
                      FROM clipboard_history ch
                      WHERE NOT EXISTS (
                          SELECT 1 FROM entry_tags se
@@ -1552,7 +1572,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
             } else if note_only {
                 if term.is_empty() {
                     format!(
-                        "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite
+                        "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite, ch.is_one_time
                          FROM clipboard_history ch
                          WHERE NOT EXISTS (
                              SELECT 1 FROM entry_tags se
@@ -1566,7 +1586,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
                     )
                 } else {
                     format!(
-                        "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite
+                        "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite, ch.is_one_time
                          FROM clipboard_history ch
                          WHERE NOT EXISTS (
                              SELECT 1 FROM entry_tags se
@@ -1581,7 +1601,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
                 }
             } else {
                 format!(
-                    "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite
+                    "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite, ch.is_one_time
                      FROM clipboard_history ch
                      WHERE NOT EXISTS (
                          SELECT 1 FROM entry_tags se
@@ -1631,7 +1651,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
                 let enc_like = format!("{}%", ENCRYPT_PREFIX);
                 let legacy_like = format!("{}%", encryption::LEGACY_PLAIN_PREFIX);
                 let sql_sensitive = format!(
-                    "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite
+                    "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite, ch.is_one_time
                      FROM clipboard_history ch
                      WHERE (
                          EXISTS (
@@ -1679,6 +1699,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
                                         preview: row.get(6)?, // Encrypted
                                         is_pinned: row.get::<_, i32>(7)? == 1,
                                         is_favorite: row.get::<_, i32>(17).unwrap_or(0) == 1,
+                                        is_one_time: row.get::<_, i32>(18).unwrap_or(0) == 1,
                                         tags: serde_json::from_str(&tags_str).unwrap_or_default(),
                                         note: row.get::<_, String>(13).unwrap_or_default(),
                                         use_count: row.get(9).unwrap_or(0),

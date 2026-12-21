@@ -453,6 +453,35 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (21)", [])?;
     }
 
+    // Migration 22: per-entry one-time paste mark (QuickClipboard port).
+    // Marked entries are deleted after a successful paste.
+    if current_version < 22 {
+        if has_column(conn, "clipboard_history", "id")?
+            && !has_column(conn, "clipboard_history", "is_one_time")?
+        {
+            conn.execute(
+                "ALTER TABLE clipboard_history ADD COLUMN is_one_time INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (22)", [])?;
+    }
+
+    // Safety net, same as `note` above: list queries select is_one_time, so
+    // the column must exist even if schema_migrations drifted.
+    if has_column(conn, "clipboard_history", "id")?
+        && !has_column(conn, "clipboard_history", "is_one_time")?
+    {
+        conn.execute(
+            "ALTER TABLE clipboard_history ADD COLUMN is_one_time INTEGER NOT NULL DEFAULT 0",
+            [],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (22)",
+            [],
+        )?;
+    }
+
     Ok(())
 }
 
