@@ -203,6 +203,8 @@ export const useSettingsPanelProps = ({
 
     compactMode,
     setCompactMode,
+    liteMode,
+    setLiteMode,
     compactShowTime,
     setCompactShowTime,
     splitViewEnabled,
@@ -424,6 +426,8 @@ export const useSettingsPanelProps = ({
 
     compactMode,
     setCompactMode,
+    liteMode,
+    setLiteMode,
     compactShowTime,
     setCompactShowTime,
     splitViewEnabled,
