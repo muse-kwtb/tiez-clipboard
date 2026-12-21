@@ -44,6 +44,30 @@ fn should_register_main_hotkey(hotkey: &str) -> bool {
     cfg!(target_os = "windows") || !is_win_v_hotkey(hotkey)
 }
 
+/// System editing shortcuts must never become TieZ global hotkeys: a
+/// registered Ctrl+C swallows copy in every app (Ctrl+Shift+C still works,
+/// which is how this presented). Covers user settings and plugin hotkeys.
+fn is_system_edit_hotkey(hotkey: &str) -> bool {
+    let parts: Vec<String> = hotkey
+        .split('+')
+        .map(|p| p.trim().to_uppercase())
+        .filter(|p| !p.is_empty())
+        .collect();
+    let has_ctrl = parts
+        .iter()
+        .any(|p| matches!(p.as_str(), "CTRL" | "CONTROL" | "COMMAND" | "CMD" | "META"));
+    let has_alt_or_win = parts
+        .iter()
+        .any(|p| matches!(p.as_str(), "ALT" | "OPTION" | "MENU" | "WIN" | "SUPER"));
+    let Some(key) = parts.last() else { return false };
+    has_ctrl
+        && !has_alt_or_win
+        && matches!(
+            key.as_str(),
+            "C" | "V" | "X" | "Z" | "Y" | "A" | "S" | "INSERT"
+        )
+}
+
 fn parse_shortcut(hotkey: &str) -> Option<Shortcut> {
     if hotkey.is_empty()
         || hotkey.eq_ignore_ascii_case("MouseMiddle")
@@ -144,6 +168,14 @@ pub fn sync_registered_hotkeys(app_handle: &AppHandle) -> AppResult<()> {
     let mut seen = HashSet::new();
     let mut first_error: Option<AppError> = None;
     let mut want = |hotkey: &str| {
+        if is_system_edit_hotkey(hotkey) {
+            let err = AppError::Validation(format!(
+                "快捷键 {hotkey} 是系统复制/粘贴等编辑快捷键，已拒绝注册，请换一组按键。"
+            ));
+            crate::error!(">>> [HOTKEY] {err}");
+            first_error.get_or_insert(err);
+            return;
+        }
         match parse_shortcut(hotkey) {
             Some(shortcut) => {
                 let key = format!("{shortcut:?}");
@@ -317,6 +349,11 @@ pub fn test_hotkey_available(app_handle: AppHandle, hotkey: String) -> AppResult
             "快捷键需要包含 Ctrl、Option/Alt 或 Command/Win。".to_string(),
         ));
     }
+    if is_system_edit_hotkey(&hotkey) {
+        return Err(AppError::Validation(
+            "这是系统复制/粘贴等编辑快捷键，不能设为 TieZ 快捷键，请换一组按键。".to_string(),
+        ));
+    }
 
     let shortcut = parse_shortcut(&hotkey)
         .ok_or_else(|| AppError::Validation("请重新设置快捷键组合。".to_string()))?;
@@ -368,6 +405,16 @@ mod tests {
         }
         for h in ["Alt+C", "Command+Shift+V", "Ctrl+1", "F5", "Shift+F5", "MouseMiddle", ""] {
             assert!(!super::is_typing_hotkey(h), "{h}");
+        }
+    }
+
+    #[test]
+    fn system_edit_hotkeys_are_refused() {
+        for h in ["Ctrl+C", "ctrl+v", "Ctrl+Shift+C", "Control+X", "Ctrl+Insert"] {
+            assert!(super::is_system_edit_hotkey(h), "{h}");
+        }
+        for h in ["Alt+C", "Win+V", "Ctrl+Alt+C", "Ctrl+1", ""] {
+            assert!(!super::is_system_edit_hotkey(h), "{h}");
         }
     }
 
