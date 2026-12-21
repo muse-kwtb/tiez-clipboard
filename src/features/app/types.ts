@@ -161,6 +161,8 @@ export interface AppState {
 
   compactMode: boolean;
   setCompactMode: StateSetter<boolean>;
+  liteMode: boolean;
+  setLiteMode: StateSetter<boolean>;
   compactShowTime: boolean;
   setCompactShowTime: StateSetter<boolean>;
   splitViewEnabled: boolean;
@@ -171,8 +173,8 @@ export interface AppState {
   setClipboardTagFontSize: StateSetter<number>;
   emojiPanelEnabled: boolean;
   setEmojiPanelEnabled: StateSetter<boolean>;
-  emojiPanelTab: "emoji" | "favorites";
-  setEmojiPanelTab: StateSetter<"emoji" | "favorites">;
+  emojiPanelTab: "emoji" | "symbols" | "favorites";
+  setEmojiPanelTab: StateSetter<"emoji" | "symbols" | "favorites">;
   showHotkeyHint: boolean;
   setShowHotkeyHint: StateSetter<boolean>;
   showAutoCloseHint: boolean;
