@@ -25,6 +25,8 @@ export interface ClipboardEntry {
   preview: string;
   is_pinned: boolean;
   is_favorite?: boolean;
+  /** One-time paste: deleted after a successful paste. */
+  is_one_time?: boolean;
   tags: string[];
   /** Free-text remark (not a category tag) */
   note?: string;
