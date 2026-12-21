@@ -14,6 +14,7 @@ import {
   type ReactNode
 } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import {
   ClipboardPaste,
   ExternalLink,
@@ -31,6 +32,8 @@ import {
   Tag,
   Trash2,
   ImageOff,
+  ScanText,
+  Timer,
 } from "lucide-react";
 import type { ClipboardEntry } from "../../../shared/types";
 import HtmlContent from "../../../shared/components/HtmlContent";
@@ -69,6 +72,7 @@ export interface DetailPaneActions {
   paste: (item: ClipboardEntry) => void;
   togglePin: (event: MouseEvent, item: ClipboardEntry) => void;
   toggleFavorite: (event: MouseEvent, item: ClipboardEntry) => void;
+  toggleOneTime: (event: MouseEvent, item: ClipboardEntry) => void;
   setTagEditor: (item: ClipboardEntry, open: boolean) => void;
   setNoteEditor: (item: ClipboardEntry, open: boolean) => void;
   saveNote: (item: ClipboardEntry, note: string) => void;
@@ -215,6 +219,48 @@ const DetailActionBar = ({
     return pressed ? pressed[key] : current;
   };
 
+  const [ocrRunningId, setOcrRunningId] = useState<number | null>(null);
+  // OCR (Windows only, qcocr): same flow as the list row menu — recognize,
+  // copy the text, toast. The detail pane was missing this entry.
+  const runOcr = async () => {
+    if (ocrRunningId === item.id) return;
+    setOcrRunningId(item.id);
+    try {
+      const content = item.id !== 0
+        ? await invoke<string>("get_clipboard_content", { id: item.id })
+        : item.content;
+      let result: { text: string };
+      if (content.startsWith("data:")) {
+        const binary = atob(content.slice(content.indexOf(",") + 1));
+        const imageData = Array.from(binary, (c) => c.charCodeAt(0));
+        result = await invoke("recognize_image_ocr", { imageData });
+      } else {
+        result = await invoke("recognize_file_ocr", {
+          filePath: content.trim(),
+          language: null,
+        });
+      }
+      const text = result.text?.trim();
+      if (!text) {
+        void emit("toast", t("ocr_empty"));
+        return;
+      }
+      await invoke("copy_to_clipboard", {
+        content: text,
+        contentType: "text",
+        paste: false,
+        id: 0,
+        deleteAfterUse: false,
+        pasteWithFormat: false,
+        moveToTop: false,
+      });
+      void emit("toast", t("ocr_copied"));
+    } catch (err) {
+      void emit("toast", `${t("ocr_failed")}: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setOcrRunningId(null);
+    }
+  };
   const supportsAI = aiEnabled && (item.content_type === "text" || item.content_type === "rich_text");
   const closeAndRun = (action: () => void) => {
     setPopover(null);
@@ -246,6 +292,14 @@ const DetailActionBar = ({
       "aria-pressed": !!item.is_favorite,
       icon: <Star size={14} fill={item.is_favorite ? "currentColor" : "none"} />,
       onClick: (e) => closeAndRun(() => actions.toggleFavorite(e, item))
+    },
+    {
+      id: "one_time",
+      label: item.is_one_time ? t("one_time_paste_cancel") : t("one_time_paste"),
+      active: !!item.is_one_time,
+      "aria-pressed": !!item.is_one_time,
+      icon: <Timer size={14} />,
+      onClick: (e) => closeAndRun(() => actions.toggleOneTime(e, item))
     },
     ...(["text", "code", "url", "link", "rich_text"].includes(item.content_type) ? [{
       id: "copy_full",
@@ -294,6 +348,15 @@ const DetailActionBar = ({
       label: t("pin_sticker"),
       icon: <PictureInPicture2 size={14} />,
       onClick: () => closeAndRun(() => void openPinStickerWindow(item))
+    }] : []),
+    ...(item.content_type === "image" && !(canReveal && !isRevealed) ? [{
+      id: "ocr",
+      label: t("ocr_recognize"),
+      disabled: ocrRunningId === item.id,
+      icon: ocrRunningId === item.id
+        ? <Loader2 size={14} className="animate-spin" />
+        : <ScanText size={14} />,
+      onClick: () => closeAndRun(() => void runOcr())
     }] : []),
     {
       id: "delete",

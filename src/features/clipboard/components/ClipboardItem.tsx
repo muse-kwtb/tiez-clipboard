@@ -39,7 +39,9 @@ import {
     FileQuestion,
     GripVertical,
     PictureInPicture2,
-    ScanText
+    ScanText,
+    Timer,
+    ListChecks
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { isItemInteractionActive } from "../lib/itemInteraction";
@@ -864,6 +866,13 @@ const ClipboardItem = ({
     onOpen,
     onTogglePin,
     onToggleFavorite,
+    onToggleOneTime,
+    multiSelectMode = false,
+    multiSelected = false,
+    multiSelectOrder,
+    onToggleMultiSelect,
+    onEnterMultiSelect,
+    liteMode = false,
     onDelete,
     onToggleTagEditor,
     onToggleNoteEditor,
@@ -1371,6 +1380,7 @@ const ClipboardItem = ({
 
     const compactPreviewEnabled =
         compactMode &&
+        !liteMode &&
         COMPACT_PREVIEW_WINDOW_SUPPORTED &&
         !isSensitiveHidden;
 
@@ -2085,7 +2095,7 @@ const ClipboardItem = ({
             // to left click. onPointerMoveCapture arms draggable=true only
             // after a deliberate >8px move with the button held.
             draggable={false}
-            className={`history-item ${isInteractionActive ? "selected" : ""} ${isDetailFocused ? "detail-focused" : ""} ${compactMode ? "compact" : ""} ${item.is_pinned ? "pinned" : ""} ${isDragging ? "is-dragging" : ""} ${isEditingTags ? "editing-tags" : ""} ${isEditingNote ? "editing-note" : ""} ${className || ''}`}
+            className={`history-item ${isInteractionActive ? "selected" : ""} ${isDetailFocused ? "detail-focused" : ""} ${compactMode ? "compact" : ""} ${item.is_pinned ? "pinned" : ""} ${isDragging ? "is-dragging" : ""} ${isEditingTags ? "editing-tags" : ""} ${isEditingNote ? "editing-note" : ""} ${multiSelectMode ? "multi-select" : ""} ${multiSelected ? "multi-selected" : ""} ${className || ''}`}
             onPointerDownCapture={(e) => {
                 if (dragReleaseTimerRef.current) {
                     clearTimeout(dragReleaseTimerRef.current);
@@ -2109,7 +2119,7 @@ const ClipboardItem = ({
                 // Arm HTML5 drag only past the click threshold (see
                 // draggable={false} above). Direct DOM write avoids a
                 // re-render mid-gesture; React's prop stays false.
-                if (!canExportDragRef.current || isEditingTags || isEditingNote || isReorderingRef.current) return;
+                if (multiSelectMode || !canExportDragRef.current || isEditingTags || isEditingNote || isReorderingRef.current) return;
                 if ((e.buttons & 1) === 0) return;
                 const down = pointerDownPosRef.current;
                 const node = itemRef.current;
@@ -2173,7 +2183,7 @@ const ClipboardItem = ({
                 pointerDownPosRef.current = { x: e.clientX, y: e.clientY, time: Date.now() };
             }}
             onDragStartCapture={(e) => {
-                if (!canExportDragRef.current || isReorderingRef.current || isEditingTags || isEditingNote) {
+                if (multiSelectMode || !canExportDragRef.current || isReorderingRef.current || isEditingTags || isEditingNote) {
                     e.preventDefault();
                     e.stopPropagation();
                     return;
@@ -2296,6 +2306,14 @@ const ClipboardItem = ({
 
                 e.preventDefault();
                 void hideCompactPreview();
+                if (multiSelectMode) {
+                    onToggleMultiSelect?.();
+                    return;
+                }
+                if (e.ctrlKey || e.metaKey) {
+                    onEnterMultiSelect?.();
+                    return;
+                }
                 onCopy(true);
                 onSelect();
             }}
@@ -2322,6 +2340,14 @@ const ClipboardItem = ({
                 lastPasteTriggeredRef.current = now;
 
                 void hideCompactPreview();
+                if (multiSelectMode) {
+                    onToggleMultiSelect?.();
+                    return;
+                }
+                if (e.ctrlKey || e.metaKey) {
+                    onEnterMultiSelect?.();
+                    return;
+                }
                 onCopy(true);
                 onSelect();
             }}
@@ -2339,6 +2365,10 @@ const ClipboardItem = ({
                 }
                 void hideCompactPreview();
                 e.preventDefault();
+                if (multiSelectMode) {
+                    onToggleMultiSelect?.();
+                    return;
+                }
                 if (target.closest('a')) {
                     e.stopPropagation();
                 }
@@ -2661,6 +2691,34 @@ const ClipboardItem = ({
                                             <button
                                                 type="button"
                                                 role="menuitem"
+                                                className={`compact-action-menu-item ${item.is_one_time ? "is-active" : ""}`}
+                                                onClick={(e) => {
+                                                    setIsMoreMenuOpen(false);
+                                                    onToggleOneTime?.(e);
+                                                }}
+                                            >
+                                                <Timer size={13} />
+                                                <span>{item.is_one_time ? t('one_time_paste_cancel') : t('one_time_paste')}</span>
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                role="menuitem"
+                                                className={`compact-action-menu-item ${multiSelected ? "is-active" : ""}`}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setIsMoreMenuOpen(false);
+                                                    if (multiSelectMode) onToggleMultiSelect?.();
+                                                    else onEnterMultiSelect?.();
+                                                }}
+                                            >
+                                                <ListChecks size={13} />
+                                                <span>{t('multi_select_merge')}</span>
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                role="menuitem"
                                                 className={`compact-action-menu-item ${item.tags && item.tags.length > 0 ? "is-active" : ""}`}
                                                 onClick={(e) => {
                                                     setIsMoreMenuOpen(false);
@@ -2781,6 +2839,24 @@ const ClipboardItem = ({
                                     <Star size={12} fill={item.is_favorite ? "currentColor" : "none"} />
                                 </button>
                                 <button
+                                    className={`btn-icon ${item.is_one_time ? "active" : ""}`}
+                                    onClick={onToggleOneTime}
+                                    title={item.is_one_time ? t('one_time_paste_cancel') : t('one_time_paste')}
+                                >
+                                    <Timer size={12} />
+                                </button>
+                                <button
+                                    className={`btn-icon ${multiSelected ? "active" : ""}`}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (multiSelectMode) onToggleMultiSelect?.();
+                                        else onEnterMultiSelect?.();
+                                    }}
+                                    title={t('multi_select_merge')}
+                                >
+                                    <ListChecks size={12} />
+                                </button>
+                                <button
                                     className={`btn-icon ${item.tags && item.tags.length > 0 ? "active" : ""}`}
                                     onClick={onToggleTagEditor}
                                     title={t('edit_tags')}
@@ -2851,6 +2927,19 @@ const ClipboardItem = ({
                     </div>
                 )
             }
+            {item.is_one_time && (
+                <div className="one-time-indicator" title={t('one_time_paste_hint')}>
+                    <Timer size={10} />
+                </div>
+            )}
+            {multiSelectMode && (
+                <div
+                    className={`multi-select-check${multiSelected ? " checked" : ""}`}
+                    aria-hidden
+                >
+                    {multiSelected ? (multiSelectOrder ?? <Check size={11} />) : null}
+                </div>
+            )}
             <div className={`content-preview-shell${overlayMetaInPreview ? ' has-overlay-meta' : ''}`}>
                 <div data-content-type={item.content_type} className={`content-preview ${item.content_type === 'rich_text' ? 'rich-text' : ''} ${hidesFileCard || item.content_type === 'file' ? 'file-preview' : ''} ${isSensitiveHidden ? 'sensitive-blur' : ''}`}>
                 {item.content_type === "image" ? (
@@ -3135,6 +3224,11 @@ export default memo(ClipboardItem, (prevProps, nextProps) => {
         // Favorite star / pinned-window drag behaviour read these; omitting
         // them left the row showing the old state until it remounted.
         prevProps.item.is_favorite === nextProps.item.is_favorite &&
+        prevProps.item.is_one_time === nextProps.item.is_one_time &&
+        prevProps.multiSelectMode === nextProps.multiSelectMode &&
+        prevProps.multiSelected === nextProps.multiSelected &&
+        prevProps.multiSelectOrder === nextProps.multiSelectOrder &&
+        prevProps.liteMode === nextProps.liteMode &&
         prevProps.windowPinned === nextProps.windowPinned &&
         prevProps.className === nextProps.className &&
         prevProps.id === nextProps.id &&
