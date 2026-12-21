@@ -740,6 +740,7 @@ mod tests {
             preview: "Hello...".to_string(),
             is_pinned: false,
             is_favorite: false,
+            is_one_time: false,
             tags: vec![],
             note: String::new(),
             use_count: 0,
