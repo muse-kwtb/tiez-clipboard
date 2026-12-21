@@ -99,33 +99,37 @@ pub fn quick_paste_index_from_shortcut(modifier: &str, shortcut: &Shortcut) -> O
     })
 }
 
-fn register_unique_shortcut(
-    app_handle: &AppHandle,
-    hotkey: &str,
-    registered: &mut HashSet<String>,
-) -> AppResult<()> {
-    let shortcut = parse_shortcut(hotkey).ok_or_else(|| {
-        AppError::Validation(format!("快捷键格式不正确，请重新设置。\n当前：{hotkey}"))
-    })?;
-    let key = format!("{shortcut:?}");
-    if !registered.insert(key) {
-        // Same combo bound to two roles (aliases like Alt+C vs Option+C slip
-        // past the frontend's string compare): only the first role would
-        // ever fire. Surface it instead of silently shadowing.
-        return Err(AppError::Validation(format!(
-            "快捷键 {hotkey} 与另一个功能重复，请换一组按键。"
-        )));
+/// Shortcuts currently registered with the OS, keyed by their debug form.
+/// Registration is incremental: the old unregister_all()+re-register left
+/// every hotkey dead during the swap and, if one registration failed
+/// (Win+V while Explorer still held it), silently lost it until restart.
+static REGISTERED_SHORTCUTS: std::sync::Mutex<Vec<(String, Shortcut)>> =
+    std::sync::Mutex::new(Vec::new());
+static WIN_V_RETRY_ATTEMPTS: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+static WIN_V_RETRY_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Win+V takeover is two non-atomic steps (registry disables Explorer's
+/// Win+V, TieZ registers its own). If registration loses the race, retry
+/// a few times instead of leaving Win+V dead with no system fallback.
+fn schedule_win_v_retry(app_handle: &AppHandle) {
+    use std::sync::atomic::Ordering as AtomicOrdering;
+    if WIN_V_RETRY_ATTEMPTS.load(AtomicOrdering::Relaxed) >= 5
+        || WIN_V_RETRY_PENDING.swap(true, AtomicOrdering::Relaxed)
+    {
+        return;
     }
-    app_handle
-        .global_shortcut()
-        .register(shortcut)
-        .map_err(|e| AppError::Internal(format!("快捷键设置失败，请换一组按键。\n当前：{hotkey}\n详情：{e}")))?;
-    Ok(())
+    let handle = app_handle.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        WIN_V_RETRY_PENDING.store(false, AtomicOrdering::Relaxed);
+        WIN_V_RETRY_ATTEMPTS.fetch_add(1, AtomicOrdering::Relaxed);
+        sync_registered_hotkeys_on_main_thread(&handle);
+    });
 }
 
 pub fn sync_registered_hotkeys(app_handle: &AppHandle) -> AppResult<()> {
-    let _ = app_handle.global_shortcut().unregister_all();
-
     let settings = app_handle.state::<SettingsState>();
     let main_hotkey = settings.main_hotkey.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let sequential_hotkey = settings.sequential_paste_hotkey.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
@@ -133,45 +137,101 @@ pub fn sync_registered_hotkeys(app_handle: &AppHandle) -> AppResult<()> {
     let search_hotkey = settings.search_hotkey.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let quick_paste_modifier = settings.quick_paste_modifier.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let sequential_mode = settings.sequential_mode.load(Ordering::Relaxed);
-    let mut registered = HashSet::new();
-    // Register every shortcut even if one fails (e.g. taken by another app):
-    // an early return used to leave the later ones unregistered, so pressing
-    // them typed a character instead (Option+F typing "ƒ"). Failures are
-    // logged to tiez.log; the first one is returned.
+
+    // Desired set, in priority order. Duplicates (aliases like Alt+C vs
+    // Option+C) are an error: only the first role would ever fire.
+    let mut desired: Vec<(String, String, Shortcut)> = Vec::new();
+    let mut seen = HashSet::new();
     let mut first_error: Option<AppError> = None;
-    let mut register = |hotkey: &str| {
-        if let Err(err) = register_unique_shortcut(app_handle, hotkey, &mut registered) {
-            crate::error!(">>> [HOTKEY] {err}");
-            first_error.get_or_insert(err);
+    let mut want = |hotkey: &str| {
+        match parse_shortcut(hotkey) {
+            Some(shortcut) => {
+                let key = format!("{shortcut:?}");
+                if seen.insert(key.clone()) {
+                    desired.push((key, hotkey.to_string(), shortcut));
+                } else {
+                    let err = AppError::Validation(format!(
+                        "快捷键 {hotkey} 与另一个功能重复，请换一组按键。"
+                    ));
+                    crate::error!(">>> [HOTKEY] {err}");
+                    first_error.get_or_insert(err);
+                }
+            }
+            None => {
+                let err = AppError::Validation(format!(
+                    "快捷键格式不正确，请重新设置。\n当前：{hotkey}"
+                ));
+                crate::error!(">>> [HOTKEY] {err}");
+                first_error.get_or_insert(err);
+            }
         }
     };
 
     if should_register_main_hotkey(&main_hotkey) {
-        register(&main_hotkey);
+        want(&main_hotkey);
     }
-
     // Only bind sequential paste while the mode is enabled (#125).
-    // Do not keep Alt+V registered for stale queue items after the mode is turned off.
-    if sequential_mode {
-        register(&sequential_hotkey);
+    if sequential_mode && !sequential_hotkey.is_empty() {
+        want(&sequential_hotkey);
     }
-
     for hotkey in [&plain_hotkey, &search_hotkey] {
         if !hotkey.is_empty() {
-            register(hotkey);
+            want(hotkey);
         }
     }
-
     if let Some(prefix) = quick_paste_modifier_prefix(&quick_paste_modifier) {
         for key in QUICK_PASTE_KEYS {
-            register(&format!("{prefix}+{key}"));
+            want(&format!("{prefix}+{key}"));
         }
     }
-
     // Plugin global hotkeys (TieZ.registerHotkey with { global: true }).
     let plugin_hotkeys = crate::app::commands::PLUGIN_HOTKEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     for (_key, combo) in &plugin_hotkeys {
-        register(combo);
+        want(combo);
+    }
+
+    // Incremental diff: unregister only what is no longer wanted, register
+    // only what is new. Existing hotkeys never go dead during a settings
+    // change, and a failed registration keeps the rest working.
+    let mut win_v_failed = false;
+    {
+        let mut current = REGISTERED_SHORTCUTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let desired_keys: HashSet<&str> =
+            desired.iter().map(|(key, _, _)| key.as_str()).collect();
+        current.retain(|(key, shortcut)| {
+            if desired_keys.contains(key.as_str()) {
+                true
+            } else {
+                let _ = app_handle.global_shortcut().unregister(shortcut.clone());
+                false
+            }
+        });
+        for (key, hotkey, shortcut) in &desired {
+            if current.iter().any(|(existing, _)| existing == key) {
+                continue;
+            }
+            match app_handle.global_shortcut().register(shortcut.clone()) {
+                Ok(()) => current.push((key.clone(), shortcut.clone())),
+                Err(e) => {
+                    if is_win_v_hotkey(hotkey) {
+                        win_v_failed = true;
+                    }
+                    let err = AppError::Internal(format!(
+                        "快捷键设置失败，请换一组按键。\n当前：{hotkey}\n详情：{e}"
+                    ));
+                    crate::error!(">>> [HOTKEY] {err}");
+                    first_error.get_or_insert(err);
+                }
+            }
+        }
+    }
+
+    if win_v_failed {
+        schedule_win_v_retry(app_handle);
+    } else if first_error.is_none() {
+        WIN_V_RETRY_ATTEMPTS.store(0, Ordering::Relaxed);
     }
 
     if let Some(err) = &first_error {
