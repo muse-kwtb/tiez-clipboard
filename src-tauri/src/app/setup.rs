@@ -1293,17 +1293,28 @@ fn start_services(app: &App, s: &StartupSettings, app_handle: AppHandle) {
         let mut guard = HOTKEY_STRING.lock().unwrap();
         *guard = hotkey_str.clone();
     }
-    if let Err(error) = crate::app::commands::sync_registered_hotkeys(&app_handle) {
-        crate::error!(">>> [HOTKEY] Initial registration failed: {error}");
-    }
+    let hotkeys_registered =
+        match crate::app::commands::sync_registered_hotkeys(&app_handle) {
+            Ok(()) => true,
+            Err(error) => {
+                crate::error!(">>> [HOTKEY] Initial registration failed: {error}");
+                false
+            }
+        };
 
     #[cfg(target_os = "windows")]
     {
-        if db_state
-            .settings_repo
-            .get("app.use_win_v_shortcut")
-            .unwrap_or(Some("false".to_string()))
-            == Some("true".to_string())
+        // Only disable Explorer's Win+V in the registry once TieZ's own
+        // Win+V registration succeeded. Writing the registry first (or
+        // after a failed registration) left Win+V doing nothing at all:
+        // system clipboard disabled, TieZ not listening. Registration
+        // failures retry in the background (hotkey_cmd::schedule_win_v_retry).
+        if hotkeys_registered
+            && db_state
+                .settings_repo
+                .get("app.use_win_v_shortcut")
+                .unwrap_or(Some("false".to_string()))
+                == Some("true".to_string())
         {
             if !crate::app::commands::system_cmd::get_registry_win_v_optimized_status() {
                 let _ = crate::app::commands::system_cmd::trigger_registry_win_v_optimization(true);
