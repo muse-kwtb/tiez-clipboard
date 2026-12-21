@@ -445,6 +445,7 @@ where
                 preview,
                 is_pinned: candidate.is_pinned,
                 is_favorite: candidate.is_favorite,
+                is_one_time: false,
                 tags: candidate.tags,
                 note: candidate.note,
                 use_count: candidate.use_count,
