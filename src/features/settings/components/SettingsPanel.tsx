@@ -245,6 +245,8 @@ interface SettingsPanelProps {
 
     compactMode: boolean;
     setCompactMode: (val: boolean) => void;
+    liteMode: boolean;
+    setLiteMode: (val: boolean) => void;
     compactShowTime: boolean;
     setCompactShowTime: (val: boolean) => void;
     splitViewEnabled: boolean;
@@ -370,7 +372,7 @@ const SettingsPanel = (props: SettingsPanelProps) => {
         setIsRecordingSearch, updateSearchHotkey,
         setPrivacyProtection,
         setIsRecording, isRecording, hotkey, hotkeyParts, updateHotkey,
-        setTheme, setColorMode, setLanguage, compactMode, setCompactMode, compactShowTime, setCompactShowTime, splitViewEnabled, setSplitViewEnabled, checkHotkeyConflict,
+        setTheme, setColorMode, setLanguage, compactMode, setCompactMode, liteMode, setLiteMode, compactShowTime, setCompactShowTime, splitViewEnabled, setSplitViewEnabled, checkHotkeyConflict,
         clipboardItemFontSize, setClipboardItemFontSize, clipboardTagFontSize, setClipboardTagFontSize,
         emojiPanelEnabled, setEmojiPanelEnabled, tagManagerEnabled, setTagManagerEnabled,
         setMqttEnabled, saveMqtt, setMqttServer, setMqttPort, setMqttUser, setMqttPass, setMqttTopic, setMqttProtocol, setMqttWsPath, setMqttNotificationEnabled,
@@ -747,6 +749,8 @@ const SettingsPanel = (props: SettingsPanelProps) => {
                     setHideUnselectedItemActions={setHideUnselectedItemActions}
                     compactMode={compactMode}
                     setCompactMode={setCompactMode}
+                    liteMode={liteMode}
+                    setLiteMode={setLiteMode}
                     compactShowTime={compactShowTime}
                     setCompactShowTime={setCompactShowTime}
                     splitViewEnabled={splitViewEnabled}
