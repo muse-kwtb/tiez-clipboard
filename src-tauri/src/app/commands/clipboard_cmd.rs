@@ -114,13 +114,73 @@ pub fn toggle_clipboard_favorite(
             .map(|_| app_data_dir.0.lock().unwrap().clone());
         let conn = state.conn.lock().unwrap();
         if let (Some(entry), Some(data_dir)) = (entry_to_save, data_dir) {
-            if let Ok(new_id) = state.repo.save_with_conn(&conn, &entry, Some(&data_dir), None) {
+            if let Ok(new_id) = state
+                .repo
+                .save_with_conn(&conn, &entry, Some(&data_dir), None)
+            {
                 real_id = new_id;
                 persisted_id = Some(new_id);
             }
         }
         if real_id > 0 {
-            state.repo.toggle_favorite_with_conn(&conn, real_id, is_favorite)
+            state
+                .repo
+                .toggle_favorite_with_conn(&conn, real_id, is_favorite)
+        } else {
+            Ok(())
+        }
+    };
+    if let Some(new_id) = persisted_id {
+        let mut session_items = session.inner().0.lock().unwrap();
+        session_items.retain(|item| item.id != id && item.id != new_id);
+    }
+    result.map_err(AppError::from)?;
+    let _ = app_handle.emit("clipboard-changed", ());
+    Ok(())
+}
+
+/// One-time paste mark (QuickClipboard port): the entry is deleted after
+/// its next successful paste. Marking a session-only entry persists it
+/// first (like favorite), so the mark survives a restart.
+#[tauri::command(async)]
+pub fn toggle_clipboard_one_time(
+    app_handle: AppHandle,
+    state: State<'_, DbState>,
+    session: State<'_, SessionHistory>,
+    app_data_dir: State<'_, AppDataDir>,
+    id: i64,
+    is_one_time: bool,
+) -> AppResult<()> {
+    let mut real_id = id;
+    let mut entry_to_save = None;
+    {
+        let mut session_items = session.inner().0.lock().unwrap();
+        if let Some(item) = session_items.iter_mut().find(|i| i.id == id) {
+            item.is_one_time = is_one_time;
+            if id < 0 && is_one_time {
+                entry_to_save = Some(item.clone());
+            }
+        }
+    }
+    let mut persisted_id = None;
+    let result = {
+        let data_dir = entry_to_save
+            .as_ref()
+            .map(|_| app_data_dir.0.lock().unwrap().clone());
+        let conn = state.conn.lock().unwrap();
+        if let (Some(entry), Some(data_dir)) = (entry_to_save, data_dir) {
+            if let Ok(new_id) = state
+                .repo
+                .save_with_conn(&conn, &entry, Some(&data_dir), None)
+            {
+                real_id = new_id;
+                persisted_id = Some(new_id);
+            }
+        }
+        if real_id > 0 {
+            state
+                .repo
+                .toggle_one_time_with_conn(&conn, real_id, is_one_time)
         } else {
             Ok(())
         }
@@ -249,6 +309,7 @@ pub async fn add_manual_item(
         preview,
         is_pinned: false,
         is_favorite: false,
+        is_one_time: false,
         tags,
         use_count: 0,
         is_external: false,
