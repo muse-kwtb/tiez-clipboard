@@ -50,6 +50,16 @@ export interface ClipboardItemProps {
   onOpen: (e: MouseEvent) => void;
   onTogglePin: (e: MouseEvent) => void;
   onToggleFavorite?: (e: MouseEvent) => void;
+  onToggleOneTime?: (e: MouseEvent) => void;
+  /** Multi-select merge mode: clicks toggle selection, never paste. */
+  multiSelectMode?: boolean;
+  multiSelected?: boolean;
+  /** 1-based position in selection (merge) order. */
+  multiSelectOrder?: number;
+  onToggleMultiSelect?: () => void;
+  onEnterMultiSelect?: () => void;
+  /** Lite mode: no hover preview window, no decorative rendering. */
+  liteMode?: boolean;
   onDelete: (e: MouseEvent) => void;
   onToggleTagEditor: (e: MouseEvent) => void;
   onToggleNoteEditor: (e: MouseEvent) => void;
