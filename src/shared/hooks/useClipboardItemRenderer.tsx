@@ -51,8 +51,17 @@ interface UseClipboardItemRendererOptions {
     contentType: string,
     pasteWithFormat?: boolean,
     isPinned?: boolean,
-    tags?: string[]
+    tags?: string[],
+    isOneTime?: boolean
   ) => Promise<void>;
+  toggleOneTime: (event: MouseEvent, id: number, isOneTime: boolean) => void;
+  /** Multi-select merge mode: row clicks toggle selection instead of pasting. */
+  multiSelectMode: boolean;
+  multiSelectedIds: ReadonlySet<number>;
+  multiSelectOrderById: ReadonlyMap<number, number>;
+  onToggleMultiSelect: (item: ClipboardEntry) => void;
+  onEnterMultiSelect: (item: ClipboardEntry) => void;
+  liteMode: boolean;
   selectItemByIndex: (index: number) => void;
   setRevealedIds: Dispatch<SetStateAction<Set<number>>>;
   openContent: (item: ClipboardEntry) => void;
@@ -78,7 +87,7 @@ type RenderItemContent = (
   disableLayout?: boolean
 ) => ReactNode;
 
-type CopyTarget = Pick<ClipboardEntry, "id" | "content" | "content_type" | "is_pinned" | "tags">;
+type CopyTarget = Pick<ClipboardEntry, "id" | "content" | "content_type" | "is_pinned" | "tags" | "is_one_time">;
 
 type CopyHandlerEntry = {
   handler: (withFormat?: boolean) => Promise<void> | undefined;
@@ -147,6 +156,13 @@ export const useClipboardItemRenderer = ({
   aiOptionsOpenId,
   setAiOptionsOpenId,
   copyToClipboard,
+  toggleOneTime,
+  multiSelectMode,
+  multiSelectedIds,
+  multiSelectOrderById,
+  onToggleMultiSelect,
+  onEnterMultiSelect,
+  liteMode,
   selectItemByIndex,
   setRevealedIds,
   openContent,
@@ -197,7 +213,8 @@ export const useClipboardItemRenderer = ({
       content: backendResolved ? "" : item.content,
       content_type: item.content_type,
       is_pinned: item.is_pinned,
-      tags: item.tags
+      tags: item.tags,
+      is_one_time: item.is_one_time
     };
     // Inserting on every render also promotes, so LRU eviction drops
     // off-screen rows first. False means this one target exceeds the
@@ -218,7 +235,8 @@ export const useClipboardItemRenderer = ({
             current.content_type,
             withFormat,
             current.is_pinned,
-            current.tags || []
+            current.tags || [],
+            !!current.is_one_time
           );
         }
       };
@@ -305,6 +323,13 @@ export const useClipboardItemRenderer = ({
           }}
           onTogglePin={(e) => togglePin(e, item.id, item.is_pinned)}
           onToggleFavorite={(e) => toggleFavorite(e, item.id, !!item.is_favorite)}
+          onToggleOneTime={(e) => toggleOneTime(e, item.id, !!item.is_one_time)}
+          multiSelectMode={multiSelectMode}
+          multiSelected={multiSelectedIds.has(item.id)}
+          multiSelectOrder={multiSelectOrderById.get(item.id)}
+          onToggleMultiSelect={() => onToggleMultiSelect(item)}
+          onEnterMultiSelect={() => onEnterMultiSelect(item)}
+          liteMode={liteMode}
           onDelete={(e) => deleteEntry(e, item.id)}
           onToggleTagEditor={(e) => {
             e.stopPropagation();
@@ -404,6 +429,13 @@ export const useClipboardItemRenderer = ({
       aiOptionsOpenId,
       setAiOptionsOpenId,
       getOnCopy,
+      toggleOneTime,
+      multiSelectMode,
+      multiSelectedIds,
+      multiSelectOrderById,
+      onToggleMultiSelect,
+      onEnterMultiSelect,
+      liteMode,
       selectItemByIndex,
       setRevealedIds,
       openContent,

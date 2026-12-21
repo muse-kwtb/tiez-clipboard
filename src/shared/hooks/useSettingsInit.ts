@@ -14,6 +14,7 @@ interface UseSettingsInitOptions {
   setColorMode: (val: string) => void;
   setNativePalette: (val: string) => void;
   setCompactMode: (val: boolean) => void;
+  setLiteMode: (val: boolean) => void;
   setLanguage: (val: Locale) => void;
 }
 
@@ -24,6 +25,7 @@ export const useSettingsInit = ({
   setColorMode,
   setNativePalette,
   setCompactMode,
+  setLiteMode,
   setLanguage
 }: UseSettingsInitOptions) => {
   const [settings, setSettings] = useState<Record<string, string> | null>(null);
@@ -63,6 +65,7 @@ export const useSettingsInit = ({
           setNativePalette(nativePalette);
           setColorMode(loadedColorMode);
           setCompactMode(result["app.compact_mode"] === "true");
+          setLiteMode(result["app.lite_mode"] === "true");
 
           try {
             localStorage.setItem("tiez_theme", loadedTheme);
@@ -104,7 +107,7 @@ export const useSettingsInit = ({
       disposed = true;
       unlisten.then((off) => off());
     };
-  }, [setAppSettings, setHotkey, setTheme, setColorMode, setNativePalette, setCompactMode, setLanguage]);
+  }, [setAppSettings, setHotkey, setTheme, setColorMode, setNativePalette, setCompactMode, setLiteMode, setLanguage]);
 
   return settings;
 };

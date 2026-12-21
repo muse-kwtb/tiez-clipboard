@@ -12,6 +12,7 @@ interface UseSettingsApplyOptions {
   nativePalette: string;
 
   compactMode: boolean;
+  liteMode: boolean;
   compactShowTime: boolean;
   hideUnselectedItemActions: boolean;
   settingsLoaded: boolean;
@@ -27,6 +28,7 @@ export const useSettingsApply = ({
   nativePalette,
 
   compactMode,
+  liteMode,
   compactShowTime,
   hideUnselectedItemActions,
   settingsLoaded,
@@ -90,6 +92,7 @@ export const useSettingsApply = ({
       body.classList.remove("compact-mode");
     }
 
+    body.classList.toggle("lite-mode", liteMode);
     body.classList.toggle("hide-unselected-item-actions", hideUnselectedItemActions);
     body.classList.toggle("compact-show-time", compactShowTime);
     root.classList.toggle("compact-show-time", compactShowTime);
@@ -139,7 +142,7 @@ export const useSettingsApply = ({
       if (unlisten) unlisten();
       if (cleanupMedia) cleanupMedia();
     };
-  }, [theme, colorMode, showAppBorder, settingsLoaded, compactMode, compactShowTime, hideUnselectedItemActions]);
+  }, [theme, colorMode, showAppBorder, settingsLoaded, compactMode, liteMode, compactShowTime, hideUnselectedItemActions]);
 
   useEffect(() => {
     if (!settingsLoaded) return;

@@ -78,7 +78,8 @@ export const useClipboardActions = ({
       contentType: string,
       pasteWithFormat = true,
       isPinned = false,
-      tags: string[] = []
+      tags: string[] = [],
+      isOneTime = false
     ) => {
       try {
         if (document.activeElement instanceof HTMLElement) {
@@ -113,7 +114,10 @@ export const useClipboardActions = ({
           return;
         }
 
-        const shouldDelete = deleteAfterPaste && !isPinned && tags.length === 0;
+        // A one-time mark is explicit, so it wins over pin/tag protection.
+        // Only a successful paste deletes: the invoke below throws first
+        // on failure, and the backend deletes only after the keystroke.
+        const shouldDelete = isOneTime || (deleteAfterPaste && !isPinned && tags.length === 0);
         const contentOverride = await pluginTransform("paste", id, content, contentType);
         await invoke("copy_to_clipboard", {
           content: invokeContent,
@@ -263,6 +267,24 @@ export const useClipboardActions = ({
     [pushToast, setHistory, t]
   );
 
+  const toggleOneTime = useCallback(
+    async (e: ReactMouseEvent, id: number, currentOneTime: boolean) => {
+      e.stopPropagation();
+      try {
+        await invoke("toggle_clipboard_one_time", { id, isOneTime: !currentOneTime });
+        setHistory((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, is_one_time: !currentOneTime } : item
+          )
+        );
+        pushToast(t(currentOneTime ? "one_time_paste_off" : "one_time_paste_on"), 2000);
+      } catch (err) {
+        pushToast(failureText(t("one_time_paste_failed"), err), 3000);
+      }
+    },
+    [pushToast, setHistory, t]
+  );
+
   const handleUpdateTags = useCallback(
     async (id: number, newTags: string[]) => {
       try {
@@ -313,6 +335,7 @@ export const useClipboardActions = ({
     deleteEntryById,
     togglePin,
     toggleFavorite,
+    toggleOneTime,
     handleUpdateTags,
     handleUpdateNote
   };

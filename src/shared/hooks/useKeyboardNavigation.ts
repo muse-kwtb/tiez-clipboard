@@ -33,7 +33,8 @@ interface UseKeyboardNavigationOptions {
     contentType: string,
     pasteWithFormat?: boolean,
     isPinned?: boolean,
-    tags?: string[]
+    tags?: string[],
+    isOneTime?: boolean
   ) => Promise<void>;
   /** Shift+Enter: copies an entry without pasting; the window stays open. */
   copyWithoutPaste: (item: ClipboardEntry) => Promise<void>;
@@ -300,7 +301,8 @@ export const useKeyboardNavigation = ({
           // The plain-paste hotkey is always plain; Enter follows the left click.
           isRich && primaryPasteKeepsFormatRef.current,
           is_pinned,
-          tags || []
+          tags || [],
+          !!item.is_one_time
         );
       }
     } finally {
