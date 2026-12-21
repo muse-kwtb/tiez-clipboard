@@ -629,3 +629,88 @@ body.hide-unselected-item-actions .history-item:hover:not(.keyboard-owns-list *)
   line-height: 1;
   opacity: 1;
 }
+
+/* Multi-select merge (QuickClipboard port) */
+.history-item.multi-selected {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+.multi-select-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 11;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-secondary);
+  background: var(--bg-element, transparent);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.multi-select-check.checked {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+}
+.one-time-indicator {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 11;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
+  color: var(--accent-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.multi-select-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+  background: var(--bg-element, transparent);
+  font-size: var(--font-size-sm);
+}
+.multi-select-bar .multi-select-count {
+  flex: 1 1 auto;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.multi-select-bar button {
+  flex-shrink: 0;
+}
+.multi-select-bar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Lite mode (QuickClipboard animation toggles, adapted): no animation,
+   no backdrop blur, no decorative shadows. Layout is untouched, so
+   turning it off restores the exact previous rendering. */
+body.lite-mode *,
+body.lite-mode *::before,
+body.lite-mode *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.lite-mode .history-item,
+body.lite-mode .compact-action-menu,
+body.lite-mode .detail-action-popover {
+  box-shadow: none !important;
+}

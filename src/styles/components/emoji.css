@@ -353,3 +353,20 @@ html.platform-macos .emoji-fav-container::-webkit-scrollbar {
     scale: none;
   }
 }
+
+/* Symbols tab (QuickClipboard port): clones the emoji grid above. */
+.symbol-search {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: var(--emoji-button-radius);
+  border: var(--emoji-button-border);
+  background: var(--bg-input, transparent);
+  color: inherit;
+  font-size: var(--font-size-sm);
+  outline: none;
+}
+.symbol-btn {
+  font-size: var(--font-size-lg, 16px);
+}
