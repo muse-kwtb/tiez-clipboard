@@ -17,6 +17,7 @@ interface UseDetailPaneActionsOptions {
   openContent: (item: ClipboardEntry) => void;
   togglePin: (event: MouseEvent, id: number, isPinned: boolean) => void;
   toggleFavorite: (event: MouseEvent, id: number, isFavorite: boolean) => void;
+  toggleOneTime: (event: MouseEvent, id: number, isOneTime: boolean) => void;
   deleteEntry: (event: MouseEvent, id: number) => void;
   handleAIAction: (id: number, content: string, actionType: string) => void;
   handleAISupplement: (id: number, input: string) => void;
@@ -39,6 +40,7 @@ export const useDetailPaneActions = ({
   openContent,
   togglePin,
   toggleFavorite,
+  toggleOneTime,
   deleteEntry,
   handleAIAction,
   handleAISupplement,
@@ -58,6 +60,7 @@ export const useDetailPaneActions = ({
         void copyToClipboard(item.id, item.content, item.content_type, true, item.is_pinned, item.tags || []),
       togglePin: (event, item) => togglePin(event, item.id, item.is_pinned),
       toggleFavorite: (event, item) => toggleFavorite(event, item.id, !!item.is_favorite),
+      toggleOneTime: (event, item) => toggleOneTime(event, item.id, !!item.is_one_time),
       setTagEditor: (item, open) => {
         setEditingNoteId(null);
         setTagInput("");
@@ -112,6 +115,7 @@ export const useDetailPaneActions = ({
     openContent,
     togglePin,
     toggleFavorite,
+    toggleOneTime,
     deleteEntry,
     handleAIAction,
     handleAISupplement,

@@ -92,12 +92,13 @@ export const useAppState = (): AppState => {
   const [hideUnselectedItemActions, setHideUnselectedItemActions] = useState(false);
 
   const [compactMode, setCompactMode] = useState(false);
+  const [liteMode, setLiteMode] = useState(false);
   const [compactShowTime, setCompactShowTime] = useState(false);
   const [splitViewEnabled, setSplitViewEnabled] = useState(true);
   const [clipboardItemFontSize, setClipboardItemFontSize] = useState(13);
   const [clipboardTagFontSize, setClipboardTagFontSize] = useState(10);
   const [emojiPanelEnabled, setEmojiPanelEnabled] = useState(false);
-  const [emojiPanelTab, setEmojiPanelTab] = useState<"emoji" | "favorites">("emoji");
+  const [emojiPanelTab, setEmojiPanelTab] = useState<"emoji" | "symbols" | "favorites">("emoji");
   const [showHotkeyHint, setShowHotkeyHint] = useState(false);
   const [showAutoCloseHint, setShowAutoCloseHint] = useState(false);
   const [language, setLanguage] = useState<Locale>("zh");
@@ -304,6 +305,8 @@ export const useAppState = (): AppState => {
 
     compactMode,
     setCompactMode,
+    liteMode,
+    setLiteMode,
     compactShowTime,
     setCompactShowTime,
     splitViewEnabled,
