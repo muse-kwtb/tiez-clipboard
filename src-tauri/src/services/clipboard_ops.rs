@@ -2111,26 +2111,33 @@ fn handle_post_paste_actions(
     delete_after_use: bool,
     move_to_top: Option<bool>,
 ) -> AppResult<()> {
-    if delete_after_use {
-        // Fetch metadata to check for pinned or tagging protection
-        let is_protected = if id != 0 {
-            if id > 0 {
-                state
-                    .repo
-                    .get_entry_by_id(id)
-                    .map(|e| e.is_some_and(|i| i.is_pinned || !i.tags.is_empty()))
-                    .unwrap_or(false)
-            } else {
-                let session = app_handle.state::<crate::app_state::SessionHistory>();
-                let s = session.0.lock().unwrap();
-                s.iter()
-                    .find(|i| i.id == id)
-                    .map(|i| i.is_pinned || !i.tags.is_empty())
-                    .unwrap_or(false)
-            }
-        } else {
-            false
-        };
+    // A per-entry one-time mark (QuickClipboard port) deletes after a
+    // successful paste even when the global delete-after-paste is off.
+    // This only runs after the paste keystroke went out, so a failed
+    // paste never deletes the entry. The explicit mark wins over the
+    // pinned/tagged protection that guards the global setting.
+    let (is_one_time, is_protected_entry) = if id > 0 {
+        state
+            .repo
+            .get_entry_by_id(id)
+            .map(|e| {
+                e.map(|i| (i.is_one_time, i.is_pinned || !i.tags.is_empty()))
+                    .unwrap_or((false, false))
+            })
+            .unwrap_or((false, false))
+    } else if id < 0 {
+        let session = app_handle.state::<crate::app_state::SessionHistory>();
+        let s = session.0.lock().unwrap();
+        s.iter()
+            .find(|i| i.id == id)
+            .map(|i| (i.is_one_time, i.is_pinned || !i.tags.is_empty()))
+            .unwrap_or((false, false))
+    } else {
+        (false, false)
+    };
+
+    if delete_after_use || is_one_time {
+        let is_protected = !is_one_time && is_protected_entry;
 
         if !is_protected {
             // First remove from SessionHistory
@@ -2222,6 +2229,378 @@ fn paste_latest(app_handle: tauri::AppHandle, with_format: bool) {
             }
         }
     });
+}
+
+
+/// Multi-select merge paste, ported from QuickClipboard
+/// (src-tauri/src/services/paste/merge.rs, Apache-2.0; see
+/// THIRD_PARTY_NOTICES.md). Selected entries merge in selection order:
+/// text joins with a blank line, files merge into one file list, and
+/// rich text / images merge into one HTML payload. Files cannot mix
+/// with other types.
+const MERGE_TEXT_SEPARATOR: &str = "\n\n";
+
+enum MergePayload {
+    Files { paths: Vec<String> },
+    Text { text: String },
+    RichText { text: String, html: String },
+}
+
+enum MergeSource {
+    File { paths: Vec<String> },
+    Text { text: String, html: Option<String> },
+    Image { text: String, html: String },
+}
+
+fn merge_escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn merge_plain_text_to_html(text: &str) -> String {
+    merge_escape_html(text)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "<br />")
+}
+
+fn merge_wrap_html_block(fragment: &str) -> String {
+    format!("<div style=\"margin:0 0 12px 0;\">{}</div>", fragment)
+}
+
+fn determine_merge_payload(sources: Vec<MergeSource>) -> Result<MergePayload, String> {
+    let has_file = sources
+        .iter()
+        .any(|source| matches!(source, MergeSource::File { .. }));
+    let has_non_file = sources
+        .iter()
+        .any(|source| !matches!(source, MergeSource::File { .. }));
+    if has_file && has_non_file {
+        return Err("文件类型不能与其他类型混合合并".to_string());
+    }
+    if has_file {
+        let mut paths = Vec::new();
+        for source in sources {
+            if let MergeSource::File { paths: source_paths } = source {
+                paths.extend(source_paths);
+            }
+        }
+        if paths.is_empty() {
+            return Err("没有可用于合并的文件".to_string());
+        }
+        return Ok(MergePayload::Files { paths });
+    }
+
+    let requires_rich_text = sources.iter().any(|source| {
+        matches!(source, MergeSource::Image { .. })
+            || matches!(source, MergeSource::Text { html: Some(_), .. })
+    });
+    if !requires_rich_text {
+        let text = sources
+            .into_iter()
+            .filter_map(|source| match source {
+                MergeSource::Text { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(MERGE_TEXT_SEPARATOR);
+        return Ok(MergePayload::Text { text });
+    }
+
+    let mut plain_segments = Vec::new();
+    let mut html_segments = Vec::new();
+    for source in sources {
+        match source {
+            MergeSource::Text { text, html } => {
+                html_segments.push(merge_wrap_html_block(
+                    &html.unwrap_or_else(|| merge_plain_text_to_html(&text)),
+                ));
+                plain_segments.push(text);
+            }
+            MergeSource::Image { text, html } => {
+                plain_segments.push(text);
+                html_segments.push(merge_wrap_html_block(&html));
+            }
+            MergeSource::File { .. } => {
+                return Err("文件类型不能与其他类型混合合并".to_string());
+            }
+        }
+    }
+    Ok(MergePayload::RichText {
+        text: plain_segments.join(MERGE_TEXT_SEPARATOR),
+        html: html_segments.join(""),
+    })
+}
+
+fn merge_image_data_url(content: &str) -> Result<String, String> {
+    let trimmed = content.trim();
+    if trimmed.starts_with("data:image/") {
+        return Ok(trimmed.to_string());
+    }
+    // Image entries store a file path (first line if several).
+    let path = trimmed
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .ok_or_else(|| "没有可用于合并的图片".to_string())?;
+    let bytes = std::fs::read(path).map_err(|e| format!("读取图片失败 [{}]: {}", path, e))?;
+    let mime = match std::path::Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        _ => return Err(format!("暂不支持的图片格式 [{}]", path)),
+    };
+    Ok(format!(
+        "data:{};base64,{}",
+        mime,
+        general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+fn merge_source_for_entry(
+    entry: &crate::domain::models::ClipboardEntry,
+) -> Result<MergeSource, String> {
+    match entry.content_type.as_str() {
+        "file" => {
+            let paths: Vec<String> = entry
+                .content
+                .lines()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map(str::to_string)
+                .collect();
+            if paths.is_empty() {
+                return Err("没有可用于合并的文件".to_string());
+            }
+            Ok(MergeSource::File { paths })
+        }
+        "image" => {
+            let data_url = merge_image_data_url(&entry.content)?;
+            Ok(MergeSource::Image {
+                text: "[图片]".to_string(),
+                html: format!(
+                    "<img src=\"{}\" alt=\"image\" style=\"max-width:100%;height:auto;display:block;\" />",
+                    data_url
+                ),
+            })
+        }
+        "text" | "code" | "url" | "link" | "rich_text" => Ok(MergeSource::Text {
+            text: entry.content.clone(),
+            html: entry
+                .html_content
+                .clone()
+                .filter(|html| !html.trim().is_empty()),
+        }),
+        other => Err(format!("不支持合并的内容类型: {}", other)),
+    }
+}
+
+/// Merge-paste (or merge-copy when `paste` is false) the selected entries
+/// in the order given. One-time-marked entries are deleted only after a
+/// successful paste, never after a copy or a failed paste.
+#[tauri::command]
+pub async fn merge_paste_entries(
+    app_handle: tauri::AppHandle,
+    state: State<'_, DbState>,
+    session: State<'_, SessionHistory>,
+    ids: Vec<i64>,
+    paste: bool,
+) -> AppResult<()> {
+    if ids.is_empty() {
+        return Err(AppError::Validation("至少需要选择一项内容".into()));
+    }
+    // De-duplicate while keeping selection order: a double toggle must not
+    // paste the same entry twice.
+    let mut seen = std::collections::HashSet::new();
+    let ids: Vec<i64> = ids.into_iter().filter(|id| seen.insert(*id)).collect();
+
+    let mut entries = Vec::with_capacity(ids.len());
+    for id in &ids {
+        let entry = if *id < 0 {
+            session
+                .inner()
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|item| item.id == *id)
+                .cloned()
+        } else {
+            state.repo.get_entry_by_id(*id).map_err(AppError::from)?
+        };
+        let entry = entry.ok_or_else(|| {
+            AppError::Validation("所选记录已不存在，请重新选择。".into())
+        })?;
+        entries.push(entry);
+    }
+
+    let sources = entries
+        .iter()
+        .map(merge_source_for_entry)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(AppError::Validation)?;
+    let payload = determine_merge_payload(sources).map_err(AppError::Validation)?;
+    let one_time_ids: Vec<i64> = entries
+        .iter()
+        .filter(|entry| entry.is_one_time)
+        .map(|entry| entry.id)
+        .collect();
+
+    let (mut content, mut content_type, mut html_content) = match payload {
+        MergePayload::Files { paths } => (paths.join("\n"), "file".to_string(), None),
+        MergePayload::Text { text } => (text, "text".to_string(), None),
+        MergePayload::RichText { text, html } => (text, "rich_text".to_string(), Some(html)),
+    };
+
+    let _paste_guard = PASTE_LOCK.lock().await;
+    let paste_blocked = paste && paste_permission_missing();
+    let paste = paste && !paste_blocked;
+
+    if paste || paste_blocked {
+        if matches!(content_type.as_str(), "text" | "rich_text") {
+            let transformed = crate::services::clipboard::apply_plugin_paste(
+                &app_handle,
+                content.clone(),
+                0,
+                &content_type,
+            )
+            .await;
+            if transformed != content {
+                content = transformed;
+                html_content = None;
+                content_type = "text".to_string();
+            }
+        }
+        if let Some((path, file_type)) =
+            maybe_convert_long_text_for_paste(&app_handle, &content, &content_type)
+        {
+            content = path;
+            content_type = file_type;
+            html_content = None;
+        }
+    }
+
+    if paste {
+        handle_window_focus_for_paste(&app_handle).await?;
+    }
+    prepare_clipboard_payload(
+        &content,
+        &content_type,
+        html_content.as_deref(),
+        html_content.is_some(),
+    )
+    .await?;
+
+    if paste_blocked {
+        return require_paste_permission(&app_handle);
+    }
+    if !paste {
+        return Ok(());
+    }
+
+    perform_paste_action(
+        &app_handle,
+        &state,
+        0,
+        false,
+        Some(&content),
+        &content_type,
+        Some(false),
+    )
+    .await?;
+
+    // The merged paste succeeded: consume one-time marks. A delete failure
+    // must not report the paste itself as failed.
+    for id in one_time_ids {
+        if id > 0 {
+            let app_data = app_handle.state::<crate::app_state::AppDataDir>();
+            let data_dir = app_data.0.lock().unwrap().clone();
+            if state.repo.delete_after_paste(id, Some(&data_dir)).is_ok() {
+                let _ = app_handle.emit("clipboard-removed", id);
+            }
+        } else {
+            let session_items = app_handle.state::<SessionHistory>();
+            session_items.0.lock().unwrap().retain(|item| item.id != id);
+            let _ = app_handle.emit("clipboard-removed", id);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::{determine_merge_payload, MergePayload, MergeSource};
+
+    #[test]
+    fn rejects_mixed_file_and_text_merge() {
+        let result = determine_merge_payload(vec![
+            MergeSource::File {
+                paths: vec!["C:\\demo.txt".to_string()],
+            },
+            MergeSource::Text {
+                text: "hello".to_string(),
+                html: None,
+            },
+        ]);
+        assert!(matches!(result, Err(message) if message.contains("文件类型不能与其他类型混合合并")));
+    }
+
+    #[test]
+    fn merges_plain_text_with_blank_line_separator() {
+        let result = determine_merge_payload(vec![
+            MergeSource::Text {
+                text: "第一段".to_string(),
+                html: None,
+            },
+            MergeSource::Text {
+                text: "第二段".to_string(),
+                html: None,
+            },
+        ])
+        .expect("纯文本合并应该成功");
+        match result {
+            MergePayload::Text { text } => assert_eq!(text, "第一段\n\n第二段"),
+            _ => panic!("期望得到纯文本合并结果"),
+        }
+    }
+
+    #[test]
+    fn rich_merge_wraps_each_segment_as_block() {
+        let result = determine_merge_payload(vec![
+            MergeSource::Text {
+                text: "纯文本".to_string(),
+                html: None,
+            },
+            MergeSource::Text {
+                text: "富文本".to_string(),
+                html: Some("<strong>富文本</strong>".to_string()),
+            },
+            MergeSource::Image {
+                text: "[图片]".to_string(),
+                html: "<img src=\"data:image/png;base64,abc\" />".to_string(),
+            },
+        ])
+        .expect("混合富文本合并应该成功");
+        match result {
+            MergePayload::RichText { text, html } => {
+                assert_eq!(text, "纯文本\n\n富文本\n\n[图片]");
+                assert!(html.contains("<div style=\"margin:0 0 12px 0;\">纯文本</div>"));
+                assert!(html.contains("<strong>富文本</strong>"));
+                assert!(html.contains("data:image/png;base64,abc"));
+            }
+            _ => panic!("期望得到富文本合并结果"),
+        }
+    }
 }
 
 #[cfg(test)]
