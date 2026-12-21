@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open, ask, message } from "@tauri-apps/plugin-dialog";
+import { open, save, ask, message } from "@tauri-apps/plugin-dialog";
 import { useRef, useState } from "react";
 import {
     AlertTriangle,
+    Archive,
     ArchiveRestore,
     ArrowLeft,
     Check,
@@ -49,6 +50,13 @@ interface ImportProgress {
     duplicates: number;
     unsupported: number;
     failed: number;
+}
+
+interface ExportDataReport {
+    path: string;
+    files: number;
+    bytes: number;
+    skipped: number;
 }
 
 interface DiscoveredImportSource {
@@ -123,6 +131,8 @@ const DataSettingsGroup = ({
     const [progress, setProgress] = useState<ImportProgress | null>(null);
     const [report, setReport] = useState<ImportReport | null>(null);
     const [importError, setImportError] = useState("");
+    const [exporting, setExporting] = useState(false);
+    const exportStartedRef = useRef(false);
     const importing = step === "progress";
     // `importing` is state: two clicks in the same tick both see it false
     // and would run the import twice concurrently.
@@ -257,6 +267,57 @@ const DataSettingsGroup = ({
         } finally {
             unlisten?.();
             importStartedRef.current = false;
+        }
+    };
+
+    const exportDataZip = async () => {
+        if (exporting || exportStartedRef.current) return;
+        const now = new Date();
+        const pad = (value: number) => String(value).padStart(2, "0");
+        const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+        let target: string | null;
+        try {
+            target = await withNativeDialog(() => save({
+                defaultPath: `tiez-backup-${stamp}.zip`,
+                title: t("data_export_dialog_title"),
+                filters: [{ name: t("data_export_file_filter"), extensions: ["zip"] }]
+            }), "settings:export-data-zip");
+        } catch (error) {
+            reportSettingError(t, error, "open_failed");
+            return;
+        }
+        if (!target) return;
+
+        exportStartedRef.current = true;
+        setExporting(true);
+        try {
+            const report = await invoke<ExportDataReport>("export_data_zip", {
+                targetPath: target
+            });
+            const size = report.bytes >= 1024 * 1024
+                ? `${(report.bytes / (1024 * 1024)).toFixed(1)} MB`
+                : `${Math.max(1, Math.round(report.bytes / 1024))} KB`;
+            let text = format("data_export_success", {
+                path: report.path,
+                n: report.files,
+                size
+            });
+            if (report.skipped > 0) {
+                text += `\n${format("data_export_skipped", { n: report.skipped })}`;
+            }
+            await withNativeDialog(() => message(text, {
+                title: t("data_export_entry_title"),
+                kind: "info"
+            }), "settings:export-data-zip-done");
+        } catch (error) {
+            console.error(error);
+            await withNativeDialog(() => message(
+                format("data_export_failed", { e: formatError(error, t) }),
+                { title: t("data_export_entry_title"), kind: "error" }
+            ), "settings:export-data-zip-error");
+        } finally {
+            exportStartedRef.current = false;
+            setExporting(false);
         }
     };
 
@@ -539,6 +600,23 @@ const DataSettingsGroup = ({
                                 {dataPath || t("not_set")}
                             </div>
                             <span className="item-desc">{t("data_path_portable_hint")}</span>
+                        </div>
+                        <div className="setting-item clipboard-import-entry">
+                            <div className="item-label-group">
+                                <span className="item-label">{t("data_export_entry_title")}</span>
+                                <span className="item-desc">
+                                    {t("data_export_entry_desc")}
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                className="settings-action-button clipboard-import-launch"
+                                onClick={exportDataZip}
+                                disabled={exporting}
+                            >
+                                <Archive size={14} aria-hidden="true" />
+                                {exporting ? t("data_exporting") : t("data_export_button")}
+                            </button>
                         </div>
                         <div className="setting-item clipboard-import-entry">
                             <div className="item-label-group">
