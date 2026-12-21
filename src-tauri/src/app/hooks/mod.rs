@@ -22,6 +22,22 @@ use crate::infrastructure::windows_ext::WindowExt;
 // Store registered hotkey IDs for cleanup
 static BLOCKED_HOTKEY_IDS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
 
+/// Recording mode swallows every key system-wide. If the frontend never
+/// turns it off (window hidden, WebView destroyed in light mode, crash),
+/// Ctrl+V and Win+V stay dead until TieZ restarts. Hard deadline: after
+/// 15s the hook clears recording itself and passes keys through again.
+static RECORDING_DEADLINE_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(target_os = "windows")]
+static RECORDING_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// The main window's HWND, so the mouse hook never asks Tauri for it:
 /// `WebviewWindow::hwnd()` waits for the main thread, and a low-level hook
 /// that waits stalls every click in the system (and Windows may drop it).
@@ -116,6 +132,10 @@ fn quick_paste_modifier_active(
 #[tauri::command]
 pub fn set_recording_mode(app_handle: AppHandle, enabled: bool) -> Result<(), String> {
     IS_RECORDING.store(enabled, Ordering::SeqCst);
+    RECORDING_DEADLINE_MS.store(
+        if enabled { now_ms() + 15_000 } else { 0 },
+        Ordering::SeqCst,
+    );
     crate::global_state::CLIPBOARD_MONITOR_PAUSED.store(enabled, Ordering::Relaxed);
 
     let mut ids = BLOCKED_HOTKEY_IDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -126,6 +146,7 @@ pub fn set_recording_mode(app_handle: AppHandle, enabled: bool) -> Result<(), St
         if let Some(window) = app_handle.get_webview_window("main") {
             if let Ok(hwnd_raw) = window.hwnd() {
                 let hwnd = HWND(hwnd_raw.0);
+                RECORDING_HWND.store(hwnd_raw.0 as isize, Ordering::SeqCst);
                 let mut id_counter = 0x1000i32;
 
                 // Block Win + A-Z
@@ -200,6 +221,28 @@ pub unsafe extern "system" fn keyboard_proc(
         let kbd_struct = *(l_param.0 as *const KBDLLHOOKSTRUCT);
         let vk = kbd_struct.vkCode;
 
+        // Recording deadline: a stuck recording mode must not keep
+        // swallowing Ctrl+V / Win+V system-wide. Clear and pass through.
+        if IS_RECORDING.load(Ordering::SeqCst) {
+            let deadline = RECORDING_DEADLINE_MS.load(Ordering::SeqCst);
+            if deadline != 0 && now_ms() > deadline {
+                IS_RECORDING.store(false, Ordering::SeqCst);
+                RECORDING_DEADLINE_MS.store(0, Ordering::SeqCst);
+                crate::global_state::CLIPBOARD_MONITOR_PAUSED
+                    .store(false, Ordering::Relaxed);
+                if let Ok(mut ids) = BLOCKED_HOTKEY_IDS.try_lock() {
+                    let hwnd = HWND(RECORDING_HWND.load(Ordering::SeqCst) as *mut _);
+                    for id in ids.drain(..) {
+                        let _ = UnregisterHotKey(Some(hwnd), id);
+                    }
+                }
+                if let Some(handle) = GLOBAL_APP_HANDLE.get() {
+                    let _ = handle.emit("recording-cancelled", ());
+                }
+                return CallNextHookEx(None, n_code, w_param, l_param);
+            }
+        }
+
         // Handle Recording Mode - Black Hole Logic
         if IS_RECORDING.load(Ordering::SeqCst) {
             let ctrl_down = GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0;
@@ -263,10 +306,19 @@ pub unsafe extern "system" fn keyboard_proc(
             // schedules this sound (clipboard_ops::schedule_paste_sound).
             let injected = kbd_struct.flags.0 & 0x10 != 0; // LLKHF_INJECTED
             if vk == 0x56 && ctrl_down && !alt_down && !shift_down && !win_down && !injected {
-                if is_down {
+                // Key auto-repeat while Ctrl+V is held must not spawn a
+                // thread per repeat; one sound per physical press.
+                static PASTE_SOUND_HELD: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if is_up {
+                    PASTE_SOUND_HELD.store(false, Ordering::Relaxed);
+                }
+                if is_down && !PASTE_SOUND_HELD.swap(true, Ordering::Relaxed) {
                     if let Some(handle) = GLOBAL_APP_HANDLE.get() {
                         let settings = handle.state::<SettingsState>();
-                        if settings.sound_enabled.load(Ordering::Relaxed) {
+                        if settings.sound_enabled.load(Ordering::Relaxed)
+                            && settings.paste_sound_enabled.load(Ordering::Relaxed)
+                        {
                             // Played natively, not by the WebView, so it keeps
                             // working while light mode has destroyed the UI.
                             std::thread::spawn(move || {
