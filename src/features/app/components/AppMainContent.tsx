@@ -36,8 +36,8 @@ interface AppMainContentProps {
   settingsPanelProps: SettingsPanelProps;
   emojiFavorites: string[];
   setEmojiFavorites: (val: string[] | ((prev: string[]) => string[])) => void;
-  emojiPanelTab: "emoji" | "favorites";
-  setEmojiPanelTab: (val: "emoji" | "favorites") => void;
+  emojiPanelTab: "emoji" | "symbols" | "favorites";
+  setEmojiPanelTab: (val: "emoji" | "symbols" | "favorites") => void;
   saveSetting: (key: string, val: string) => void;
   filteredHistory: ClipboardEntry[];
   search: string;
