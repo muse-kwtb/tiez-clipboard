@@ -38,7 +38,8 @@ import {
     ImageOff,
     FileQuestion,
     GripVertical,
-    PictureInPicture2
+    PictureInPicture2,
+    ScanText
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { isItemInteractionActive } from "../lib/itemInteraction";
@@ -932,6 +933,48 @@ const ClipboardItem = ({
         playAnimation && isAnimatableImage
             ? originalImageSrc(item.content, item.is_external)
             : imageSrc;
+    const [isOcrRunning, setIsOcrRunning] = useState(false);
+    // OCR (Windows only, qcocr): recognize the image, copy the text, toast.
+    const runOcr = async () => {
+        if (isOcrRunning) return;
+        setIsOcrRunning(true);
+        try {
+            // The list may hold a shortened copy; fetch the full content.
+            const content = item.id !== 0
+                ? await invoke<string>("get_clipboard_content", { id: item.id })
+                : item.content;
+            let result: { text: string };
+            if (content.startsWith("data:")) {
+                const binary = atob(content.slice(content.indexOf(",") + 1));
+                const imageData = Array.from(binary, (c) => c.charCodeAt(0));
+                result = await invoke("recognize_image_ocr", { imageData });
+            } else {
+                result = await invoke("recognize_file_ocr", {
+                    filePath: content.trim(),
+                    language: null,
+                });
+            }
+            const text = result.text?.trim();
+            if (!text) {
+                void emit("toast", t('ocr_empty'));
+                return;
+            }
+            await invoke("copy_to_clipboard", {
+                content: text,
+                contentType: "text",
+                paste: false,
+                id: 0,
+                deleteAfterUse: false,
+                pasteWithFormat: false,
+                moveToTop: false,
+            });
+            void emit("toast", t('ocr_copied'));
+        } catch (err) {
+            void emit("toast", `${t('ocr_failed')}: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+            setIsOcrRunning(false);
+        }
+    };
     const [isDragging, setIsDragging] = useState(false);
     const isDraggingRef = useRef(false);
     const [isReordering, setIsReordering] = useState(false);
@@ -2572,6 +2615,23 @@ const ClipboardItem = ({
                                                 </button>
                                             )}
 
+                                            {item.content_type === 'image' && !isSensitiveHidden && (
+                                                <button
+                                                    type="button"
+                                                    role="menuitem"
+                                                    className="compact-action-menu-item"
+                                                    disabled={isOcrRunning}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setIsMoreMenuOpen(false);
+                                                        void runOcr();
+                                                    }}
+                                                >
+                                                    {isOcrRunning ? <Loader2 size={13} className="animate-spin" /> : <ScanText size={13} />}
+                                                    <span>{t('ocr_recognize')}</span>
+                                                </button>
+                                            )}
+
                                             <button
                                                 type="button"
                                                 role="menuitem"
@@ -2691,6 +2751,19 @@ const ClipboardItem = ({
                                         title={t('pin_sticker')}
                                     >
                                         <PictureInPicture2 size={12} />
+                                    </button>
+                                )}
+                                {item.content_type === 'image' && !isSensitiveHidden && (
+                                    <button
+                                        className="btn-icon"
+                                        disabled={isOcrRunning}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            void runOcr();
+                                        }}
+                                        title={t('ocr_recognize')}
+                                    >
+                                        {isOcrRunning ? <Loader2 size={12} className="animate-spin" /> : <ScanText size={12} />}
                                     </button>
                                 )}
                                 <button
