@@ -24,6 +24,7 @@ import { useSettingsSync } from "./shared/hooks/useSettingsSync";
 import { useTagColors } from "./shared/hooks/useTagColors";
 import { useClipboardEvents } from "./shared/hooks/useClipboardEvents";
 import { useClipboardActions } from "./shared/hooks/useClipboardActions";
+import { getSelectionMergeState, toggleSelectedId } from "./features/clipboard/lib/multiSelectMerge";
 import { useWindowPinnedListener } from "./shared/hooks/useWindowPinnedListener";
 import { useCustomBackground } from "./shared/hooks/useCustomBackground";
 import { useToastListener } from "./shared/hooks/useToastListener";
@@ -269,6 +270,8 @@ const App = () => {
 
     compactMode,
     setCompactMode,
+    liteMode,
+    setLiteMode,
     compactShowTime,
     setCompactShowTime,
     splitViewEnabled,
@@ -641,6 +644,7 @@ const App = () => {
     setNativePalette,
     setColorMode,
     setCompactMode,
+    setLiteMode,
     setLanguage
   });
 
@@ -870,6 +874,7 @@ const App = () => {
     colorMode,
 
     compactMode,
+    liteMode,
     compactShowTime,
     hideUnselectedItemActions,
     settingsLoaded,
@@ -882,12 +887,12 @@ const App = () => {
   // Pre-warm compact preview window only where warmup is safe.
   // macOS keeps hover preview enabled but skips warmup to reduce UI stalls.
   useEffect(() => {
-    if (!compactMode || !isCompactPreviewWindowSupported() || !isCompactPreviewWarmupSupported()) return;
+    if (liteMode || !compactMode || !isCompactPreviewWindowSupported() || !isCompactPreviewWarmupSupported()) return;
     const timer = setTimeout(() => {
       warmupCompactPreviewWindow();
     }, 2000); // 2s delay: avoids impacting app startup performance
     return () => clearTimeout(timer);
-  }, [compactMode]);
+  }, [compactMode, liteMode]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -1140,7 +1145,7 @@ const App = () => {
     searchInputRef
   });
 
-  const { copyToClipboard, copyWithoutPaste, openContent, deleteEntry, deleteEntryById, togglePin, toggleFavorite, handleUpdateTags, handleUpdateNote } =
+  const { copyToClipboard, copyWithoutPaste, openContent, deleteEntry, deleteEntryById, togglePin, toggleFavorite, toggleOneTime, handleUpdateTags, handleUpdateNote } =
     useClipboardActions({
       t,
       pushToast,
@@ -1167,8 +1172,8 @@ const App = () => {
   // (left click, the Paste button) or secondary (right click). Which of the
   // two keeps the formatting is the user's setting.
   const copyByButton = useCallback(
-    (id: number, content: string, contentType: string, primary = true, isPinned?: boolean, tags?: string[]) =>
-      copyToClipboard(id, content, contentType, pasteKeepsFormat(clickPasteMode, primary), isPinned, tags),
+    (id: number, content: string, contentType: string, primary = true, isPinned?: boolean, tags?: string[], isOneTime?: boolean) =>
+      copyToClipboard(id, content, contentType, pasteKeepsFormat(clickPasteMode, primary), isPinned, tags, isOneTime),
     [copyToClipboard, clickPasteMode]
   );
 
@@ -1263,6 +1268,7 @@ const App = () => {
     openContent,
     togglePin,
     toggleFavorite,
+    toggleOneTime,
     deleteEntry,
     handleAIAction,
     handleAISupplement,
@@ -1366,6 +1372,81 @@ const App = () => {
   });
 
 
+  // Multi-select merge (QuickClipboard port): ids in selection order,
+  // which is the merge order. Row clicks toggle instead of pasting.
+  const [multiSelectIds, setMultiSelectIds] = useState<number[] | null>(null);
+  const multiSelectedIdSet = useMemo(
+    () => new Set(multiSelectIds ?? []),
+    [multiSelectIds]
+  );
+  const multiSelectOrderById = useMemo(
+    () => new Map((multiSelectIds ?? []).map((id, index) => [id, index + 1])),
+    [multiSelectIds]
+  );
+  const enterMultiSelect = useCallback((item: ClipboardEntry) => {
+    setMultiSelectIds((prev) => (prev ? toggleSelectedId(prev, item.id) : [item.id]));
+  }, []);
+  const toggleMultiSelect = useCallback((item: ClipboardEntry) => {
+    setMultiSelectIds((prev) => (prev ? toggleSelectedId(prev, item.id) : [item.id]));
+  }, []);
+  const exitMultiSelect = useCallback(() => setMultiSelectIds(null), []);
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const mergeSelectedEntries = useMemo(
+    () =>
+      (multiSelectIds ?? [])
+        .map((id) => history.find((item) => item.id === id))
+        .filter((item): item is ClipboardEntry => !!item),
+    [multiSelectIds, history]
+  );
+  const mergeState = getSelectionMergeState(mergeSelectedEntries);
+  const runMergePaste = useCallback(
+    async (paste: boolean) => {
+      if (!multiSelectIds || multiSelectIds.length === 0 || mergeBusy) return;
+      if (!mergeState.canMerge) {
+        pushToast(
+          t(
+            mergeState.reason === "file_mixed"
+              ? "merge_file_mixed"
+              : mergeState.reason === "unsupported"
+                ? "merge_unsupported"
+                : "merge_select_first"
+          ),
+          3000
+        );
+        return;
+      }
+      setMergeBusy(true);
+      try {
+        await invoke("merge_paste_entries", { ids: multiSelectIds, paste });
+        setMultiSelectIds(null);
+        if (!paste) pushToast(t("merge_copied"), 2000);
+      } catch (err) {
+        if (String(err).includes("accessibility_permission_required")) return;
+        pushToast(failureText(t("merge_failed"), err), 3000);
+      } finally {
+        setMergeBusy(false);
+      }
+    },
+    [multiSelectIds, mergeBusy, mergeState, pushToast, t]
+  );
+  useEffect(() => {
+    if (!multiSelectIds) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMultiSelectIds(null);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [multiSelectIds]);
+  // Leaving the list view ends multi-select; stale ids must not merge later.
+  useEffect(() => {
+    if (showSettings || effectiveShowTagManager || effectiveShowEmojiPanel || chatMode) {
+      setMultiSelectIds(null);
+    }
+  }, [showSettings, effectiveShowTagManager, effectiveShowEmojiPanel, chatMode]);
+
   const { renderItemContent } = useClipboardItemRenderer({
     privacyProtection,
     revealedIds,
@@ -1385,9 +1466,9 @@ const App = () => {
     theme,
     language,
     t,
-    showSourceAppIcon,
+    showSourceAppIcon: showSourceAppIcon && !liteMode,
     compactMode,
-    richTextSnapshotPreview,
+    richTextSnapshotPreview: richTextSnapshotPreview && !liteMode,
     sensitiveMaskPrefixVisible,
     sensitiveMaskSuffixVisible,
     sensitiveMaskEmailDomain,
@@ -1397,6 +1478,13 @@ const App = () => {
     aiOptionsOpenId,
     setAiOptionsOpenId,
     copyToClipboard: copyByButton,
+    toggleOneTime,
+    multiSelectMode: multiSelectIds !== null,
+    multiSelectedIds: multiSelectedIdSet,
+    multiSelectOrderById,
+    onToggleMultiSelect: toggleMultiSelect,
+    onEnterMultiSelect: enterMultiSelect,
+    liteMode,
     selectItemByIndex,
     setRevealedIds,
     openContent,
@@ -1570,7 +1658,7 @@ const App = () => {
               aiEnabled={aiEnabled}
               isAIProcessing={!!detailItem && (aiDetails[detailItem.id]?.processing ?? processingAiId === detailItem.id)}
               aiDetail={detailItem ? aiDetails[detailItem.id] : undefined}
-              showSourceAppIcon={showSourceAppIcon}
+              showSourceAppIcon={showSourceAppIcon && !liteMode}
               tagInput={tagInput}
               tagSuggestions={allTags}
               onTagInput={setTagInput}
@@ -1580,6 +1668,41 @@ const App = () => {
           )}
         </aside>
       </main>
+
+      {multiSelectIds !== null && !showSettings && !effectiveShowTagManager && !effectiveShowEmojiPanel && !chatMode && (
+        <div className="multi-select-bar" role="toolbar" aria-label={t("multi_select_merge")}>
+          <span className="multi-select-count">
+            {t("multi_selected_count").replace("{count}", String(multiSelectIds.length))}
+            {!mergeState.canMerge && multiSelectIds.length > 0
+              ? ` · ${t(mergeState.reason === "file_mixed" ? "merge_file_mixed" : "merge_unsupported")}`
+              : ""}
+          </span>
+          <button
+            type="button"
+            className="settings-link-button"
+            disabled={!mergeState.canMerge || mergeBusy}
+            onClick={() => void runMergePaste(true)}
+          >
+            {t("merge_paste")}
+          </button>
+          <button
+            type="button"
+            className="settings-link-button"
+            disabled={!mergeState.canMerge || mergeBusy}
+            onClick={() => void runMergePaste(false)}
+          >
+            {t("merge_copy")}
+          </button>
+          <button
+            type="button"
+            className="settings-link-button"
+            disabled={mergeBusy}
+            onClick={exitMultiSelect}
+          >
+            {t("cancel")}
+          </button>
+        </div>
+      )}
 
       <ToastContainer toasts={toasts} />
       <MacAccessibilityPrompt ready={settingsLoaded} theme={theme} t={t} pushToast={pushToast} />
