@@ -294,6 +294,24 @@ pub unsafe extern "system" fn keyboard_proc(
             return LRESULT(1);
         }
 
+        // Fast path: ordinary keys (Ctrl+C included) must leave the hook
+        // immediately. Every key event used to run modifier queries plus a
+        // settings lock+clone for quick-paste, stalling input system-wide
+        // and breaking copy in timing-sensitive apps while Explorer coped.
+        // Only paste-sound (V), quick-paste digits/modifier-ups and
+        // navigation keys need the full path below.
+        let is_modifier = matches!(
+            vk,
+            0x11 | 0xA2 | 0xA3 | 0x12 | 0xA4 | 0xA5 | 0x10 | 0xA0 | 0xA1 | 0x5B | 0x5C
+        );
+        let needs_full_path = vk == 0x56
+            || quick_paste_index_from_vk(vk).is_some()
+            || matches!(vk, 0x26 | 0x28 | 0x0D | 0x2E | 0x1B)
+            || (is_modifier && is_up);
+        if !needs_full_path {
+            return CallNextHookEx(None, n_code, w_param, l_param);
+        }
+
         // 3. Global Paste Sound Trigger (Ctrl+V)
         {
             let ctrl_down = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
