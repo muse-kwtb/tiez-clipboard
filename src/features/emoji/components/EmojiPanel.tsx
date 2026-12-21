@@ -10,6 +10,13 @@ import { motion, AnimatePresence } from "framer-motion";
 import type { Locale } from "../../../shared/types";
 import { getEmojiName } from "../lib/emojiNames";
 import {
+  getSymbolCategories,
+  parseRecentSymbols,
+  pushRecentSymbol,
+  searchSymbols,
+  SYMBOL_RECENT_KEY,
+} from "../lib/symbolData";
+import {
   applyPastePlugins,
   hasPasteHooks,
   TEXT_CONTENT_TYPES
@@ -20,8 +27,8 @@ interface EmojiPanelProps {
   language?: Locale;
   favorites: string[];
   setFavorites: (val: string[] | ((prev: string[]) => string[])) => void;
-  activeTab: "emoji" | "favorites";
-  setActiveTab: (val: "emoji" | "favorites") => void;
+  activeTab: "emoji" | "symbols" | "favorites";
+  setActiveTab: (val: "emoji" | "symbols" | "favorites") => void;
   saveSetting: (key: string, val: string) => void;
 }
 
@@ -357,6 +364,25 @@ const EmojiPanel = ({ t, language = "zh", favorites, setFavorites, activeTab, se
   // them. Removing deletes the saved copy, so it must never happen on its own.
   const [unreadableFavorites, setUnreadableFavorites] = useState<ReadonlySet<string>>(() => new Set());
   const [emojiGroups, setEmojiGroups] = useState<EmojiGroup[]>(() => loadedEmojiGroups ?? FALLBACK_GROUPS);
+  const [symbolQuery, setSymbolQuery] = useState("");
+  const [recentSymbols, setRecentSymbols] = useState<string[]>(() => {
+    try {
+      return parseRecentSymbols(localStorage.getItem(SYMBOL_RECENT_KEY) ?? undefined);
+    } catch {
+      return [];
+    }
+  });
+  const symbolCategories = useMemo(
+    () => (activeTab === "symbols" ? getSymbolCategories() : []),
+    [activeTab]
+  );
+  const symbolResults = useMemo(() => {
+    if (!symbolQuery.trim()) return null;
+    const labels: Record<string, string> = {};
+    for (const category of getSymbolCategories()) labels[category.id] = t(category.labelKey);
+    return searchSymbols(symbolQuery, labels);
+  }, [symbolQuery, t]);
+
 
   const flatEmoji = useMemo(() => emojiGroups.flatMap((g) => g.emojis), [emojiGroups]);
   const hasFavorites = favorites.length > 0;
@@ -544,7 +570,21 @@ const EmojiPanel = ({ t, language = "zh", favorites, setFavorites, activeTab, se
     });
   };
 
-  const handleTabChange = (tab: "emoji" | "favorites") => {
+  const handleSendSymbol = (symbol: string) => {
+    setRecentSymbols((prev) => {
+      const next = pushRecentSymbol(prev, symbol);
+      try {
+        localStorage.setItem(SYMBOL_RECENT_KEY, JSON.stringify(next));
+      } catch {
+        /* recent list is a convenience only */
+      }
+      saveSetting(SYMBOL_RECENT_KEY, JSON.stringify(next));
+      return next;
+    });
+    void handleSend(symbol, "text");
+  };
+
+  const handleTabChange = (tab: "emoji" | "symbols" | "favorites") => {
     setActiveTab(tab);
     saveSetting("app.emoji_panel_tab", tab);
   };
@@ -728,6 +768,15 @@ const EmojiPanel = ({ t, language = "zh", favorites, setFavorites, activeTab, se
           )}
         </button>
         <button
+          className={`emoji-tab ${activeTab === "symbols" ? "active" : ""}`}
+          onClick={() => handleTabChange("symbols")}
+        >
+          <span className="emoji-tab-text">{t("symbol_tab")}</span>
+          {activeTab === "symbols" && (
+            <motion.div layoutId="active-indicator" className="active-tab-indicator" />
+          )}
+        </button>
+        <button
           className={`emoji-tab ${activeTab === "favorites" ? "active" : ""}`}
           onClick={() => handleTabChange("favorites")}
         >
@@ -767,6 +816,81 @@ const EmojiPanel = ({ t, language = "zh", favorites, setFavorites, activeTab, se
               ))}
               {flatEmoji.length === 0 && (
                 <div className="emoji-empty">{t("emoji_empty")}</div>
+              )}
+            </div>
+          ) : activeTab === "symbols" ? (
+            <div key="symbols" className="emoji-content emoji-tab-pane">
+              <input
+                type="search"
+                className="symbol-search"
+                value={symbolQuery}
+                onChange={(e) => setSymbolQuery(e.target.value)}
+                placeholder={t("symbol_search_placeholder")}
+                aria-label={t("symbol_search_placeholder")}
+              />
+              {symbolResults ? (
+                symbolResults.length > 0 ? (
+                  <div className="emoji-group">
+                    <div className="emoji-group-title">{t("symbol_results")}</div>
+                    <div className="emoji-grid">
+                      {symbolResults.map((symbol, index) => (
+                        <button
+                          key={`result-${index}-${symbol}`}
+                          type="button"
+                          className="emoji-btn symbol-btn"
+                          onClick={() => handleSendSymbol(symbol)}
+                          title={symbol}
+                          aria-label={symbol}
+                        >
+                          {symbol}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="emoji-empty">{t("symbol_no_results")}</div>
+                )
+              ) : (
+                <>
+                  {recentSymbols.length > 0 && (
+                    <div className="emoji-group">
+                      <div className="emoji-group-title">{t("symbol_recent")}</div>
+                      <div className="emoji-grid">
+                        {recentSymbols.map((symbol, index) => (
+                          <button
+                            key={`recent-${index}-${symbol}`}
+                            type="button"
+                            className="emoji-btn symbol-btn"
+                            onClick={() => handleSendSymbol(symbol)}
+                            title={symbol}
+                            aria-label={symbol}
+                          >
+                            {symbol}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {symbolCategories.map((category) => (
+                    <div key={category.id} className="emoji-group">
+                      <div className="emoji-group-title">{t(category.labelKey)}</div>
+                      <div className="emoji-grid">
+                        {category.symbols.map((symbol, index) => (
+                          <button
+                            key={`${category.id}-${index}-${symbol}`}
+                            type="button"
+                            className="emoji-btn symbol-btn"
+                            onClick={() => handleSendSymbol(symbol)}
+                            title={symbol}
+                            aria-label={symbol}
+                          >
+                            {symbol}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </>
               )}
             </div>
           ) : (
