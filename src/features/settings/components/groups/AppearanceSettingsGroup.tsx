@@ -56,6 +56,8 @@ interface AppearanceSettingsGroupProps {
 
     compactMode: boolean;
     setCompactMode: (val: boolean) => void;
+    liteMode: boolean;
+    setLiteMode: (val: boolean) => void;
     compactShowTime: boolean;
     setCompactShowTime: (val: boolean) => void;
     splitViewEnabled: boolean;
@@ -96,6 +98,8 @@ const AppearanceSettingsGroup = ({
 
     compactMode,
     setCompactMode,
+    liteMode,
+    setLiteMode,
     compactShowTime,
     setCompactShowTime,
     splitViewEnabled,
@@ -440,6 +444,23 @@ const AppearanceSettingsGroup = ({
                         />
                     </div>
                 )}
+
+                <div className="setting-item">
+                    <LabelWithHint
+                        label={t('lite_mode')}
+                        hint={t('lite_mode_hint')}
+                        hintKey="lite_mode"
+                    />
+                    <SettingSwitch
+                        aria-label={t('lite_mode')}
+                        checked={liteMode}
+                        onChange={(e) => {
+                            const val = e.target.checked;
+                            setLiteMode(val);
+                            saveAppSetting('lite_mode', String(val));
+                        }}
+                    />
+                </div>
 
                 <div className="setting-item">
                     <LabelWithHint
