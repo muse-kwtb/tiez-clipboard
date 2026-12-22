@@ -121,7 +121,6 @@ pub fn set_deduplication(
         .set("app.deduplicate", &enabled.to_string());
 }
 
-
 /// Settings are stored as strings, but callers (plugins via raw invoke,
 /// synced/imported values) may hand over "True"/"1"/true/30.0. Parse those
 /// leniently and store one canonical form: save used `!= "false"` for some
@@ -136,17 +135,39 @@ pub(crate) fn parse_bool_setting(value: &str) -> Option<bool> {
 }
 
 const BOOL_SETTING_KEYS: &[&str] = &[
-    "app.arrow_key_selection", "app.sequential_mode", "app.sound_enabled",
-    "app.sound_paste_enabled", "app.persistent", "app.capture_files",
-    "app.capture_rich_text", "app.rich_text_snapshot_preview", "app.silent_start",
-    "app.delete_after_paste", "app.privacy_protection", "app.edge_docking",
-    "app.follow_mouse", "app.light_mode_enabled", "app.hide_tray_icon",
-    "app.hide_dock_icon", "app.sync_auto_copy", "app.respect_concealed",
-    "app.deduplicate", "app.window_pinned", "app.use_win_v_shortcut",
-    "app.receive_beta_updates", "app.sensitive_mask_prefix_visible",
-    "app.sensitive_mask_suffix_visible", "app.sensitive_mask_email_domain",
-    "mqtt_enabled", "mqtt_ssl", "mqtt_notification_enabled", "mqtt_tls_insecure",
-    "file_transfer_auto_close", "file_transfer_auto_open", "file_transfer_auto_copy",
+    "app.arrow_key_selection",
+    "app.sequential_mode",
+    "app.sound_enabled",
+    "app.sound_paste_enabled",
+    "app.persistent",
+    "app.capture_files",
+    "app.capture_rich_text",
+    "app.rich_text_snapshot_preview",
+    "app.silent_start",
+    "app.delete_after_paste",
+    "app.privacy_protection",
+    "app.edge_docking",
+    "app.follow_mouse",
+    "app.light_mode_enabled",
+    "app.hide_tray_icon",
+    "app.hide_dock_icon",
+    "app.sync_auto_copy",
+    "app.respect_concealed",
+    "app.clipboard_monitor",
+    "app.deduplicate",
+    "app.window_pinned",
+    "app.use_win_v_shortcut",
+    "app.receive_beta_updates",
+    "app.sensitive_mask_prefix_visible",
+    "app.sensitive_mask_suffix_visible",
+    "app.sensitive_mask_email_domain",
+    "mqtt_enabled",
+    "mqtt_ssl",
+    "mqtt_notification_enabled",
+    "mqtt_tls_insecure",
+    "file_transfer_auto_close",
+    "file_transfer_auto_open",
+    "file_transfer_auto_copy",
 ];
 
 fn parse_u64_setting(value: &str) -> Option<u64> {
@@ -314,6 +335,11 @@ pub fn save_setting(
                 .respect_concealed
                 .store(value == "true", Ordering::Relaxed);
         }
+        "app.clipboard_monitor" => {
+            settings_state
+                .clipboard_monitor
+                .store(value == "true", Ordering::Relaxed);
+        }
         "mqtt_port" => {
             let port = parse_u64_setting(&value)
                 .filter(|port| (1..=65535).contains(port))
@@ -373,10 +399,11 @@ pub fn set_window_pinned(app_handle: AppHandle, state: State<'_, DbState>, pinne
             // conversion. In pinned mode, let ordinary clicks pass through
             // without making the clipboard key; editable controls opt in via
             // the shared focus coordinator.
-            let _ = crate::infrastructure::macos_api::window::set_clipboard_panel_pinned_interaction(
-                &app_handle,
-                pinned,
-            );
+            let _ =
+                crate::infrastructure::macos_api::window::set_clipboard_panel_pinned_interaction(
+                    &app_handle,
+                    pinned,
+                );
         }
         #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
         let _ = window.set_focusable(false);
@@ -414,14 +441,23 @@ pub fn get_settings(
 /// Sensitive settings this device can't decrypt; get_settings leaves them out.
 #[tauri::command]
 pub fn get_undecryptable_settings(state: State<'_, DbState>) -> AppResult<Vec<String>> {
-    state.settings_repo.undecryptable_keys().map_err(AppError::from)
+    state
+        .settings_repo
+        .undecryptable_keys()
+        .map_err(AppError::from)
 }
 
 /// The user opened the setting marked for re-entry: drop its unreadable value
 /// (it can't be recovered on this device) so the field starts empty.
 #[tauri::command]
-pub fn clear_undecryptable_settings(state: State<'_, DbState>, keys: Vec<String>) -> AppResult<Vec<String>> {
-    state.settings_repo.clear_undecryptable(&keys).map_err(AppError::from)
+pub fn clear_undecryptable_settings(
+    state: State<'_, DbState>,
+    keys: Vec<String>,
+) -> AppResult<Vec<String>> {
+    state
+        .settings_repo
+        .clear_undecryptable(&keys)
+        .map_err(AppError::from)
 }
 
 #[tauri::command]
@@ -650,9 +686,7 @@ pub fn set_paste_sound_enabled(
     db_state: State<'_, DbState>,
     enabled: bool,
 ) -> AppResult<()> {
-    state
-        .paste_sound_enabled
-        .store(enabled, Ordering::Relaxed);
+    state.paste_sound_enabled.store(enabled, Ordering::Relaxed);
     db_state
         .settings_repo
         .set("app.sound_paste_enabled", &enabled.to_string())
@@ -781,8 +815,10 @@ pub fn set_dock_visible(
     #[cfg(target_os = "macos")]
     {
         crate::infrastructure::macos_api::window::set_dock_visibility_preserving_panel(
-            &app_handle, visible,
-        ).map_err(AppError::from)?;
+            &app_handle,
+            visible,
+        )
+        .map_err(AppError::from)?;
         if !visible {
             // Tao intentionally drops a hide within one second of showing the
             // Dock icon. Retry beyond that interval, but respect a newer toggle.
