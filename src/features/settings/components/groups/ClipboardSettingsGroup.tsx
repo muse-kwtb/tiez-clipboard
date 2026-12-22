@@ -141,6 +141,13 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
     useEffect(() => {
         setRespectConcealed(props.appSettings['app.respect_concealed'] !== 'false');
     }, [props.appSettings]);
+    // QuickClipboard `clipboardMonitor` (监听剪贴板), default on.
+    const [clipboardMonitor, setClipboardMonitor] = useState(
+        props.appSettings['app.clipboard_monitor'] !== 'false'
+    );
+    useEffect(() => {
+        setClipboardMonitor(props.appSettings['app.clipboard_monitor'] !== 'false');
+    }, [props.appSettings]);
 
     useEffect(() => {
         setPersistentLimitDraft(props.persistentLimit.toString());
@@ -877,6 +884,30 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
                                     const val = e.target.checked;
                                     props.setPrivacyProtection(val);
                                     runSettingInvoke(props.t, invoke('set_privacy_protection', { enabled: val }), () => props.setPrivacyProtection(!val), "settings_apply_failed");
+                                }}
+                            />
+                            <div className="toggle"><div className="left" /><div className="right" /></div>
+                        </label>
+                    </div>
+
+                    <div className="setting-item">
+                        <props.LabelWithHint
+                            label={props.t('clipboard_monitor')}
+                            hint={props.t('clipboard_monitor_hint')}
+                            hintKey="clipboard_monitor"
+                        />
+                        <label className="switch">
+                            <input
+                                className="cb"
+                                type="checkbox"
+                                checked={clipboardMonitor}
+                                onChange={(e) => {
+                                    const val = e.target.checked;
+                                    setClipboardMonitor(val);
+                                    runSettingInvoke(props.t, invoke('save_setting', {
+                                        key: 'app.clipboard_monitor',
+                                        value: String(val)
+                                    }), () => setClipboardMonitor(!val));
                                 }}
                             />
                             <div className="toggle"><div className="left" /><div className="right" /></div>
