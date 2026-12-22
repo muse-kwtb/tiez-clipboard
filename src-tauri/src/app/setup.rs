@@ -373,6 +373,7 @@ pub struct StartupSettings {
     pub long_text_threshold_chars: u64,
     pub sync_auto_copy: bool,
     pub respect_concealed: bool,
+    pub clipboard_monitor: bool,
 }
 
 pub(crate) fn load_settings(repo: &impl SettingsRepository) -> StartupSettings {
@@ -568,6 +569,13 @@ pub(crate) fn load_settings(repo: &impl SettingsRepository) -> StartupSettings {
             .flatten()
             .map(|v| v != "false")
             .unwrap_or(true),
+        // QuickClipboard `clipboardMonitor`, default on.
+        clipboard_monitor: repo
+            .get("app.clipboard_monitor")
+            .ok()
+            .flatten()
+            .map(|v| v != "false")
+            .unwrap_or(true),
     }
 }
 
@@ -665,6 +673,7 @@ pub(crate) fn settings_state_from(s: &StartupSettings) -> SettingsState {
         long_text_threshold_chars: std::sync::atomic::AtomicU64::new(s.long_text_threshold_chars),
         sync_auto_copy: AtomicBool::new(s.sync_auto_copy),
         respect_concealed: AtomicBool::new(s.respect_concealed),
+        clipboard_monitor: AtomicBool::new(s.clipboard_monitor),
     }
 }
 
