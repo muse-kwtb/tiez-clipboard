@@ -50,6 +50,9 @@ pub struct SettingsState {
     pub sync_auto_copy: AtomicBool,
     /// Skip clipboard content marked private (concealed) by the source app.
     pub respect_concealed: AtomicBool,
+    /// Ported from QuickClipboard `clipboardMonitor` (Apache-2.0):
+    /// when off, system clipboard changes are not recorded.
+    pub clipboard_monitor: AtomicBool,
 }
 
 impl SettingsState {
@@ -93,6 +96,7 @@ impl SettingsState {
             long_text_threshold_chars,
             sync_auto_copy,
             respect_concealed,
+            clipboard_monitor,
         } = fresh;
         self.deduplicate.store(deduplicate.into_inner(), Ordering::Relaxed);
         self.persistent.store(persistent.into_inner(), Ordering::Relaxed);
@@ -129,6 +133,7 @@ impl SettingsState {
         self.long_text_threshold_chars.store(long_text_threshold_chars.into_inner(), Ordering::Relaxed);
         self.sync_auto_copy.store(sync_auto_copy.into_inner(), Ordering::Relaxed);
         self.respect_concealed.store(respect_concealed.into_inner(), Ordering::Relaxed);
+        self.clipboard_monitor.store(clipboard_monitor.into_inner(), Ordering::Relaxed);
     }
 }
 
