@@ -357,6 +357,12 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         // 1. Check for pause
         if crate::CLIPBOARD_MONITOR_PAUSED.load(std::sync::atomic::Ordering::Relaxed)
             || crate::global_state::USER_RECORDING_PAUSED.load(std::sync::atomic::Ordering::Relaxed)
+            // QuickClipboard `clipboardMonitor` setting (Apache-2.0 port):
+            // off means system clipboard changes are not recorded.
+            || !app
+                .state::<SettingsState>()
+                .clipboard_monitor
+                .load(std::sync::atomic::Ordering::Relaxed)
         {
             return;
         }
